@@ -10,6 +10,8 @@
 /* The library prefers get_io_gcsda() and so on, but those remember the first
    device they find, which would miss one swapped for a different kind. */
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#include <sdcard/card_cmn.h>
+#include <sdcard/card_io.h>
 #include <sdcard/gcsd.h>
 
 #include "flippydrive.h"
@@ -21,25 +23,30 @@
 static char flash_label[64] = "FlippyDrive internal flash";
 
 const Place storage_places[] = {
-	{ "carda:/", "Slot A / Serial Port 1" },
+	{ "carda:/", "Slot A" },
+	{ "sp1:/", "Serial Port 1" },
 	{ "cardb:/", "Slot B" },
-	{ "sd:/", "Serial Port 2 (SD2SP2)" },
+	{ "sp2:/", "Serial Port 2 (SD2SP2)" },
 	{ "dvd:/", "Disc drive (GC Loader)" },
 	{ "fldrv:/", "FlippyDrive SD card" },
 	{ "fdffs:/", flash_label },
 };
 const int storage_place_count = sizeof storage_places / sizeof storage_places[0];
 
-/* What may be connected at each place, except those of the FlippyDrive, which
-   come last and have a driver of their own. Smart memory cards such as FlipperMCE
-   are tried before SD adapters, a group that includes USB Dolphin. */
+/* Slot A and Serial Port 1 come first and are connected together, see
+   connect_shared(). */
+enum { SLOT_A, PORT_1, SHARED_COUNT };
+
+/* What may be connected at each place after those, except those of the
+   FlippyDrive, which come last and have a driver of their own. Smart memory
+   cards such as FlipperMCE are tried before SD adapters, a group that includes
+   USB Dolphin. */
 static DISC_INTERFACE *const interfaces[][2] = {
-	{ &__io_mmcea, &__io_gcsda },
 	{ &__io_mmceb, &__io_gcsdb },
 	{ &__io_mmce2, &__io_gcsd2 },
 	{ &__io_gcode, NULL },
 };
-#define DISK_COUNT ((int)(sizeof interfaces / sizeof interfaces[0]))
+#define DISK_COUNT (SHARED_COUNT + (int)(sizeof interfaces / sizeof interfaces[0]))
 
 /* The drive name without ":/". */
 static void drive_name(int place, char name[16]) {
@@ -53,7 +60,7 @@ static void disconnect(int place) {
 	drive_name(place, name);
 	size_t len = strlen(name);
 	fatUnmount(name);
-	/* Further partitions are called sd2, sd3 and so on. */
+	/* Further partitions are called carda2, carda3 and so on. */
 	for (int i = 2; i <= MAX_PARTITIONS; i++) {
 		name[len] = '0' + i;
 		name[len + 1] = '\0';
@@ -107,12 +114,40 @@ static bool connect_interface(const char *name, DISC_INTERFACE *interface) {
 }
 
 static bool connect(int place) {
+	DISC_INTERFACE *const *tried = interfaces[place - SHARED_COUNT];
 	char name[16];
 	drive_name(place, name);
-	for (int i = 0; i < 2 && interfaces[place][i]; i++)
-		if (connect_interface(name, interfaces[place][i]))
+	for (int i = 0; i < 2 && tried[i]; i++)
+		if (connect_interface(name, tried[i]))
 			return true;
 	return false;
+}
+
+/* The library has one SD driver for Slot A and Serial Port 1. It finds a card
+   in one of them, Slot A first, and says which. A smart memory card in Slot A
+   has a driver of its own, so it can be used beside an SD card in Serial
+   Port 1. Both drives must be disconnected before this, or the same card could
+   be connected under two names. */
+static void connect_shared(void) {
+	char slot_a[16], port_1[16];
+	drive_name(SLOT_A, slot_a);
+	drive_name(PORT_1, port_1);
+	bool smart = connect_interface(slot_a, &__io_mmcea);
+
+	/* The port can only be chosen while the driver is stopped, and a failed
+	   connection can leave it running. */
+	__io_gcsda.shutdown(&__io_gcsda);
+	sdgecko_setDevice(EXI_CHANNEL_0, EXI_DEVICE_0);
+	if (!__io_gcsda.startup(&__io_gcsda))
+		return;
+	bool in_port_1 = __io_gcsda.features & FEATURE_GAMECUBE_PORT1;
+	if ((smart && !in_port_1) || !connect_interface(in_port_1 ? port_1 : slot_a, &__io_gcsda))
+		__io_gcsda.shutdown(&__io_gcsda);
+}
+
+static bool holds(int place, const char *path) {
+	const char *root = storage_places[place].path;
+	return !path[0] || strncmp(path, root, strlen(root)) == 0;
 }
 
 /* With nothing on the disc port, looking for a GC Loader takes 10 seconds or
@@ -127,10 +162,14 @@ void storage_look_again(void) {
 void storage_refresh(const char *path) {
 	dvmRegisterFsDriver(&g_vfatFsDriver);
 	dvmRegisterFsDriver(&g_exfatFsDriver);
-	for (int i = 0; i < DISK_COUNT; i++) {
-		const char *root = storage_places[i].path;
-		if (!path[0] || strncmp(path, root, strlen(root)) == 0) {
-			bool loader = interfaces[i][0] == &__io_gcode;
+	if (holds(SLOT_A, path) || holds(PORT_1, path)) {
+		disconnect(SLOT_A);
+		disconnect(PORT_1);
+		connect_shared();
+	}
+	for (int i = SHARED_COUNT; i < DISK_COUNT; i++) {
+		if (holds(i, path)) {
+			bool loader = interfaces[i - SHARED_COUNT][0] == &__io_gcode;
 			disconnect(i);
 			if (loader && no_loader && !path[0])
 				continue;

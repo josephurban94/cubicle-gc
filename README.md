@@ -24,10 +24,11 @@ the on-screen keyboard. The console's Reset button exits without saving.
 
 Cubicle finds drives in Slot A, Slot B, Serial Port 1 and Serial Port 2, plus
 GC Loader and FlippyDrive. These include SD Gecko-style adapters, SD2SP2 and USB
-Dolphin. Cards can be FAT16, FAT32 or exFAT. FlippyDrive's SD card and internal
-flash appear as two drives, and the list shows its firmware version. The
-internal flash cannot create or rename folders, or copy files over 1 MB within
-itself.
+Dolphin. SD adapters in both Slot A and Serial Port 1 cannot be used together:
+remove the one in Slot A to use Serial Port 1. Cards can be FAT16, FAT32 or
+exFAT. FlippyDrive's SD card and internal flash appear as two drives, and the
+list shows its firmware version. The internal flash cannot create or rename
+folders, or copy files over 1 MB within itself.
 
 When you save, the new file is read back from the drive and checked before the
 old one is removed.

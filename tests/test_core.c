@@ -1967,7 +1967,7 @@ static void test_screens(const char *save_to) {
 			ed_insert(&app.doc, '0' + n % 10);
 		ed_up(&app.doc);
 		type(&app.name, "notes.txt");
-		snprintf(app.folder, sizeof app.folder, "sd:/a folder with a long name/and another one inside it/more/");
+		snprintf(app.folder, sizeof app.folder, "sp2:/a folder with a long name/and another one inside it/more/");
 		kb_cycle_shift(&app.keyboard);
 		kb_cycle_shift(&app.keyboard);
 		for (int n = 0; n < 40; n++) {
