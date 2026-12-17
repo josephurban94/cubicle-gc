@@ -14,6 +14,10 @@ void ask_name(App *app, Naming naming, const char *suggestion);
 /* Which device a path is on, or -1 for the list of devices. */
 int device_of(const char *path);
 
+/* Only ENOENT from stat() means that a name is free. After any other error
+   something may have it, and must not be replaced without asking. */
+#define NAME_UNKNOWN "The drive could not check that name"
+
 bool same_item(const struct stat *a, const struct stat *b);
 /* False if the card was swapped or something else changed the open file. */
 bool file_is_same(const App *app);

@@ -310,9 +310,9 @@ static const char *start(const char *from, const char *to, bool is_dir, bool rep
 	const char *error;
 	if (!j->block) {
 		error = "Not enough memory";
-	} else if (strlen(from) >= sizeof j->from || !temporary_name(to, j->to)) {
+	} else if (strlen(from) >= sizeof j->from) {
 		error = "The path is too long";
-	} else {
+	} else if ((error = temporary_name(to, j->to)) == NULL) {
 		strcpy(j->from, from);
 		error = moved ? run_move(j, from, to, is_dir, replace, moved) : run_copy(j, to, is_dir, replace);
 	}

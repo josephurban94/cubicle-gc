@@ -1,4 +1,5 @@
 /* Tests for the hardware-independent code. Runs on the development machine. */
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -279,6 +280,19 @@ static void damage(void) {
 	fputc(c ^ 1, f);
 	fclose(f);
 	damage_next = damage_after = NULL;
+}
+
+/* Looking up a path that contains this gives a read error. The linker sends
+   every stat() here. */
+static const char *unreadable;
+int __real_stat(const char *path, struct stat *st);
+
+int __wrap_stat(const char *path, struct stat *st) {
+	if (unreadable && strstr(path, unreadable)) {
+		errno = EIO;
+		return -1;
+	}
+	return __real_stat(path, st);
 }
 
 void storage_refresh(const char *path) {
@@ -1582,6 +1596,81 @@ static void test_swapping_cards(void) {
 	app_free(&app);
 }
 
+/* A name that could not be looked up may be taken, so nothing is written to it. */
+static void test_unreadable_names(void) {
+	App app;
+	app_init(&app);
+	make_dir("busy");
+	make_dir("busy/src");
+	write_file("busy/taken.txt", "keep");
+	write_file("busy/other.txt", "other");
+	write_file("busy/doc.txt", "doc");
+	write_file("busy/doc.txt~", "spare");
+	write_file("busy/src/taken.txt", "new");
+	press_menu_key(&app);
+	pick(&app, "Open");
+	pick(&app, "Test card");
+	pick(&app, "busy");
+
+	press(&app, BUTTON_X);
+	pick(&app, "New file");
+	unreadable = "busy/taken.txt";
+	enter_name(&app, "taken.txt");
+	CHECK(app.screen == SCREEN_NAME && app.message && file_is("busy/taken.txt", "keep"));
+	press_menu_key(&app);
+
+	select_item(&app, "doc.txt");
+	press(&app, BUTTON_X);
+	pick(&app, "Rename");
+	enter_name(&app, "taken.txt");
+	CHECK(app.screen == SCREEN_NAME && app.message && file_is("busy/taken.txt", "keep") && file_is("busy/doc.txt", "doc"));
+	press_menu_key(&app);
+
+	unreadable = NULL;
+	pick(&app, "src");
+	copy_from(&app, "taken.txt");
+	press(&app, BUTTON_B);
+	unreadable = "busy/taken.txt";
+	paste_copied(&app, "taken.txt");
+	CHECK(app.screen == SCREEN_BROWSE && app.message && strstr(app.message, "could not check"));
+	CHECK(file_is("busy/taken.txt", "keep"));
+	unreadable = NULL;
+	paste_copied(&app, "taken.txt");
+	CHECK(app.screen == SCREEN_TAKEN);
+	pick(&app, "Choose another name");
+	unreadable = "busy/other.txt";
+	enter_name(&app, "other.txt");
+	CHECK(app.screen == SCREEN_NAME && app.message && file_is("busy/other.txt", "other"));
+	unreadable = NULL;
+	press_menu_key(&app);
+	pick(&app, "Skip");
+
+	/* Saving never writes over a spare copy it could not see. */
+	pick(&app, "doc.txt");
+	type(&app.doc, "my ");
+	unreadable = "busy/doc.txt~";
+	press_menu_key(&app);
+	pick(&app, "Save");
+	CHECK(app.doc.modified && file_is("busy/doc.txt~", "spare") && file_is("busy/doc.txt", "doc"));
+	unreadable = NULL;
+	press_menu_key(&app);
+	pick(&app, "Save as");
+	select_item(&app, "taken.txt");
+	press(&app, BUTTON_A);
+	unreadable = "busy/taken.txt";
+	press(&app, BUTTON_START);
+	CHECK(app.screen == SCREEN_NAME && app.message && file_is("busy/taken.txt", "keep"));
+	unreadable = NULL;
+
+	static const char *const created[] = { "src/taken.txt", "src", "taken.txt", "other.txt", "doc.txt", "doc.txt~", "" };
+	for (size_t i = 0; i < sizeof created / sizeof created[0]; i++) {
+		char path[160];
+		snprintf(path, sizeof path, "%sbusy/%s", card, created[i]);
+		CHECK(remove(path) == 0);
+	}
+	app_free(&app);
+}
+
 static void test_held_buttons_do_not_leak(void) {
 	App app;
 	app_init(&app);
@@ -1728,6 +1817,7 @@ int main(int argc, char **argv) {
 	test_move_between_drives();
 	test_only_text_opens();
 	test_swapping_cards();
+	test_unreadable_names();
 	test_held_buttons_do_not_leak();
 	test_deflicker();
 	test_screens(argc > 1 ? argv[1] : NULL);

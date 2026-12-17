@@ -88,21 +88,24 @@ static bool text_matches(const char *path, const Buffer *b, bool crlf) {
 	return same;
 }
 
-bool temporary_name(const char *path, char name[FILE_PATH_SIZE]) {
+const char *temporary_name(const char *path, char name[FILE_PATH_SIZE]) {
 	for (int i = 1; i < 100; i++) {
 		struct stat st;
 		if (snprintf(name, FILE_PATH_SIZE, i == 1 ? "%s~" : "%s~%d", path, i) >= FILE_PATH_SIZE)
-			return false;
-		if (stat(name, &st) != 0)
-			return true;
+			break;
+		if (stat(name, &st) == 0)
+			continue;
+		/* After a read error the name may belong to a file that must be kept. */
+		return errno == ENOENT ? NULL : "The drive could not check the name with ~ added";
 	}
-	return false;
+	return "The path is too long";
 }
 
 const char *file_save(const char *path, const Buffer *b, bool crlf) {
 	char temporary[FILE_PATH_SIZE];
-	if (!temporary_name(path, temporary))
-		return "File name is too long";
+	const char *taken = temporary_name(path, temporary);
+	if (taken)
+		return taken;
 
 	FILE *f = fopen(temporary, "wb");
 	if (!f)

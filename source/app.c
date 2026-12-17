@@ -1,6 +1,7 @@
 #include "app.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -393,8 +394,12 @@ static const char *rename_target(App *app, const char *to) {
 		return NULL;
 	/* Only the drive can tell whether capital letters alone may change. */
 	struct stat st;
-	if (strcasecmp(from, to) != 0 && stat(to, &st) == 0)
-		return "That name is already taken";
+	if (strcasecmp(from, to) != 0) {
+		if (stat(to, &st) == 0)
+			return "That name is already taken";
+		if (errno != ENOENT)
+			return NAME_UNKNOWN;
+	}
 
 	bool own_file = file_is_same(app);
 	const char *error = item_rename(from, to);
@@ -409,6 +414,8 @@ static const char *create(Naming what, const char *path) {
 	struct stat st;
 	if (stat(path, &st) == 0)
 		return "That name is already taken";
+	if (errno != ENOENT)
+		return NAME_UNKNOWN;
 	return what == NAME_NEW_FOLDER ? folder_create(path) : file_create(path);
 }
 
@@ -442,6 +449,9 @@ static void finish_name(App *app, bool replace) {
 			confirm(app, TASK_SAVE);
 			return;
 		}
+	} else if (errno != ENOENT) {
+		app->message = NAME_UNKNOWN;
+		return;
 	}
 	save_file(app, path);
 }

@@ -1,5 +1,6 @@
 #include "paste.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -219,6 +220,10 @@ static void continue_paste(App *app, Choice choice) {
 		}
 		struct stat st;
 		bool taken = stat(to, &st) == 0;
+		if (!taken && errno != ENOENT) {
+			error = NAME_UNKNOWN;
+			break;
+		}
 		/* Agreeing to merge a folder includes the folders inside it. */
 		bool merge_too = taken && is_dir && S_ISDIR(st.st_mode) && merging;
 		if (choice == CHOICE_SKIP || (taken && !merge_too && app->paste_all == CHOICE_SKIP)) {
@@ -301,6 +306,10 @@ void paste_as(App *app, const char *path) {
 	storage_refresh(path);
 	if (stat(path, &st) == 0) {
 		app->message = "That name is already taken. Choose another";
+		return;
+	}
+	if (errno != ENOENT) {
+		app->message = NAME_UNKNOWN;
 		return;
 	}
 	app->screen = SCREEN_BROWSE;
