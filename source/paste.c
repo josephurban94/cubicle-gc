@@ -148,20 +148,30 @@ static void add_choice(App *app, Choice choice, const char *label) {
 	list_add(&app->list, label, false);
 }
 
+/* True if pasting there would destroy an original. This can happen when a folder
+   is merged with one that it is inside of. */
+static bool is_original(const App *app, const char *to) {
+	return strcasecmp(to, app->paste_from) == 0 || path_is_inside(to, app->paste_from);
+}
+
 void paste_ask(App *app) {
 	char from[PATH_SIZE], to[PATH_SIZE];
 	bool is_dir = next_item(app)->is_dir, merging = next_item(app)->name[0];
 	bool same_kind = is_dir == S_ISDIR(app->taken_stat.st_mode);
-	bool itself = paste_paths(app, from, to) && strcasecmp(from, to) == 0;
+	bool original = paste_paths(app, from, to) && is_original(app, to);
 	app->screen = SCREEN_TAKEN;
 	list_clear(&app->list);
 	add_choice(app, CHOICE_SKIP, "Skip");
 	add_choice(app, CHOICE_RENAME, "Choose another name");
-	if (same_kind && !itself)
+	if (original && merging)
+		app->message = "Cannot overwrite something that is being pasted";
+	else if (same_kind && !original)
 		add_choice(app, is_dir ? CHOICE_MERGE : CHOICE_REPLACE, is_dir ? "Merge the folders" : "Overwrite");
 	if (merging) {
 		add_choice(app, CHOICE_SKIP_ALL, "Skip all");
-		add_choice(app, CHOICE_REPLACE_ALL, "Overwrite all");
+		/* If this was already chosen, it does not help here. */
+		if (app->paste_all != CHOICE_REPLACE)
+			add_choice(app, CHOICE_REPLACE_ALL, "Overwrite all");
 	}
 }
 
@@ -237,7 +247,7 @@ static void continue_paste(App *app, Choice choice) {
 				choice = CHOICE_ASK;
 				continue;
 			}
-			replace = both_files && choice == CHOICE_REPLACE && strcasecmp(from, to) != 0;
+			replace = both_files && choice == CHOICE_REPLACE && !is_original(app, to);
 			if (!replace) {
 				app->taken_stat = st;
 				paste_ask(app);

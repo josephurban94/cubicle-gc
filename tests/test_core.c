@@ -1010,6 +1010,23 @@ static void make_dir(const char *name) {
 	CHECK(mkdir(path, 0755) == 0);
 }
 
+static void cut_from(App *app, const char *name) {
+	select_item(app, name);
+	press(app, BUTTON_X);
+	pick(app, "Cut");
+	CHECK(app->screen == SCREEN_BROWSE && app->clipboard[0]);
+}
+
+static void empty_drive(const char *drive, const char *const *names) {
+	for (; *names; names++) {
+		char path[160];
+		struct stat st;
+		snprintf(path, sizeof path, "%s%s", drive, *names);
+		if (stat(path, &st) == 0)
+			CHECK(item_delete(path, S_ISDIR(st.st_mode)) == NULL);
+	}
+}
+
 /* Two folders that overlap: new/ is pasted over old/new/. */
 static void make_overlap(App *app) {
 	char path[160];
@@ -1167,8 +1184,40 @@ static void test_taken_names(void) {
 	paste_copied(&app, "new");
 	CHECK(app.screen == SCREEN_BROWSE && strstr(app.message, "itself"));
 
-	static const char *const made[] = { "new", "old", "copy" };
-	for (size_t i = 0; i < 3; i++) {
+	/* Merging a folder with the one it is in must not overwrite files that are
+	   still to be pasted. Everything else can still be overwritten. */
+	make_dir("nest");
+	for (int cut = 0; cut < 2; cut++) {
+		static const char *const nest[] = { "nest/a", NULL };
+		empty_drive(card, nest);
+		make_dir("nest/a");
+		make_dir("nest/a/a");
+		make_dir("nest/a/a/a");
+		write_file("nest/a/a/a/f", "inner");
+		write_file("nest/a/a/f", "original");
+		write_file("nest/a/a/g", "new g");
+		write_file("nest/a/g", "old g");
+		for (int i = 0; i < 5 && app.folder[0]; i++)
+			press(&app, BUTTON_B);
+		pick(&app, "Test card");
+		pick(&app, "nest");
+		pick(&app, "a");
+		(cut ? cut_from : copy_from)(&app, "a");
+		press(&app, BUTTON_B);
+		paste_copied(&app, "a");
+		pick(&app, "Merge the folders");
+		CHECK(app.screen == SCREEN_TAKEN && app.message && strstr(app.message, "Cannot overwrite") && app.list.count == 4);
+		pick(&app, "Overwrite all");
+		CHECK(app.screen == SCREEN_TAKEN && app.message && strstr(app.message, "Cannot overwrite") && app.list.count == 3);
+		CHECK(file_is("nest/a/a/f", "original") && file_is("nest/a/a/a/f", "inner"));
+		pick(&app, "Skip");
+		CHECK(app.screen == SCREEN_BROWSE && app.message && strstr(app.message, "Skipped: 1"));
+		CHECK(file_is("nest/a/f", "original") && file_is("nest/a/g", "new g") && file_is("nest/a/a/a/f", "inner"));
+		CHECK(exists("nest/a/a/f") == !cut && exists("nest/a/a/g") == !cut);
+	}
+
+	static const char *const made[] = { "new", "old", "copy", "nest" };
+	for (size_t i = 0; i < 4; i++) {
 		snprintf(path, sizeof path, "%s%s", slot, made[i]);
 		CHECK(item_delete(path, true) == NULL);
 	}
@@ -1204,23 +1253,6 @@ static void go_to_drive(App *app, const char *label) {
 		press(app, BUTTON_B);
 	press(app, BUTTON_Y);
 	pick(app, label);
-}
-
-static void cut_from(App *app, const char *name) {
-	select_item(app, name);
-	press(app, BUTTON_X);
-	pick(app, "Cut");
-	CHECK(app->screen == SCREEN_BROWSE && app->clipboard[0]);
-}
-
-static void empty_drive(const char *drive, const char *const *names) {
-	for (; *names; names++) {
-		char path[160];
-		struct stat st;
-		snprintf(path, sizeof path, "%s%s", drive, *names);
-		if (stat(path, &st) == 0)
-			CHECK(item_delete(path, S_ISDIR(st.st_mode)) == NULL);
-	}
 }
 
 /* Gives two files the same date. */
