@@ -2,7 +2,7 @@
 #ifndef CUBICLE_APP_H
 #define CUBICLE_APP_H
 
-#include <sys/types.h>
+#include <sys/stat.h>
 
 #include "editor.h"
 #include "input.h"
@@ -19,6 +19,7 @@ typedef enum {
 	SCREEN_BROWSE,
 	SCREEN_CONFIRM,
 	SCREEN_ACTIONS, /* what to do in the folder being browsed */
+	SCREEN_DELETE,  /* asking whether to */
 } Screen;
 
 /* What browsing or confirming will lead to. */
@@ -33,7 +34,8 @@ typedef enum {
 /* What the name being typed is for. */
 typedef enum { NAME_SAVE, NAME_NEW_FILE, NAME_NEW_FOLDER, NAME_RENAME } Naming;
 
-typedef struct {
+typedef struct App App;
+struct App {
 	Editor doc;
 	char path[PATH_SIZE]; /* empty until the document has a file */
 	bool crlf;
@@ -48,16 +50,21 @@ typedef struct {
 	List list;
 	char folder[PATH_SIZE]; /* ends in a slash; empty for the list of devices */
 	char target[PATH_SIZE]; /* the item in folder that actions apply to; may be empty */
+	int target_pos;
+	struct stat target_stat;
 	char history[HISTORY_SIZE][PATH_SIZE]; /* folders visited, for Back and Forward */
 	int history_count, history_pos;
 	const char *message;    /* shown until the next input; may be NULL */
+
+	/* If set, shows the screen at once. Called before work that takes a while. */
+	void (*redraw)(App *app);
 
 	bool wide; /* the TV shows the picture in 16:9 */
 	bool quit;
 
 	unsigned held_before, ignored;
 	Repeat select_repeat, cursor_repeat, a_repeat, b_repeat, x_repeat, start_repeat;
-} App;
+};
 
 bool app_init(App *app);
 void app_free(App *app);

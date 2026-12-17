@@ -13,7 +13,7 @@
 #define PAGE_STEP 10
 
 enum { MENU_OPEN, MENU_SAVE, MENU_SAVE_AS, MENU_NEW, MENU_SHAPE, MENU_EXIT };
-enum { ACTION_NEW_FILE, ACTION_NEW_FOLDER, ACTION_RENAME };
+enum { ACTION_NEW_FILE, ACTION_NEW_FOLDER, ACTION_RENAME, ACTION_DELETE };
 
 const char *path_name(const char *path) {
 	const char *slash = strrchr(path, '/');
@@ -145,6 +145,33 @@ static void browse(App *app, Task task) {
 	show_folder(app);
 }
 
+/* Remembers what the document's file looks like, to recognise it later. */
+static void note_file(App *app) {
+	struct stat st;
+	bool found = stat(app->path, &st) == 0;
+	app->file_size = found ? st.st_size : -1;
+	app->file_time = found ? st.st_mtime : 0;
+}
+
+/* False if the card was swapped or something else changed the file. */
+static bool file_is_same(const App *app) {
+	struct stat st;
+	return stat(app->path, &st) == 0 && st.st_size == app->file_size && st.st_mtime == app->file_time;
+}
+
+static bool target_path(const App *app, char path[PATH_SIZE]) {
+	return snprintf(path, PATH_SIZE, "%s%s", app->folder, app->target) < PATH_SIZE;
+}
+
+/* False if the card was swapped since the user chose the item. The caller must
+   refresh the drive first. */
+static bool target_is_same(const App *app, const char *path) {
+	const struct stat *old = &app->target_stat;
+	struct stat st;
+	return stat(path, &st) == 0 && S_ISDIR(st.st_mode) == S_ISDIR(old->st_mode) &&
+	       st.st_size == old->st_size && st.st_mtime == old->st_mtime;
+}
+
 static void show_actions(App *app) {
 	if (!app->folder[0]) {
 		app->message = "Choose a drive first";
@@ -152,12 +179,52 @@ static void show_actions(App *app) {
 	}
 	bool on_item = app->list.count && !(app->task == TASK_SAVE && app->list.selected == 0);
 	snprintf(app->target, sizeof app->target, "%s", on_item ? app->list.items[app->list.selected].name : "");
+	app->target_pos = app->list.selected;
+	char path[PATH_SIZE];
+	if (on_item && (!target_path(app, path) || stat(path, &app->target_stat) != 0)) {
+		app->message = "Could not read it. Press Y to refresh";
+		return;
+	}
 	app->screen = SCREEN_ACTIONS;
 	list_clear(&app->list);
 	list_add(&app->list, "New file", false);
 	list_add(&app->list, "New folder", false);
-	if (on_item)
+	if (on_item) {
 		list_add(&app->list, "Rename", false);
+		list_add(&app->list, "Delete", false);
+	}
+}
+
+static void ask_delete(App *app) {
+	app->screen = SCREEN_DELETE;
+	list_clear(&app->list);
+	list_add(&app->list, "Cancel", false);
+	list_add(&app->list, "Delete", false);
+}
+
+static void delete_target(App *app) {
+	char path[PATH_SIZE];
+	const char *error = "The card has changed, so nothing was deleted";
+	app->message = "Deleting. Do not turn off the console";
+	if (app->redraw)
+		app->redraw(app);
+	app->message = NULL;
+
+	storage_refresh(app->folder);
+	if (target_path(app, path) && target_is_same(app, path)) {
+		bool own_file = file_is_same(app);
+		error = item_delete(path, S_ISDIR(app->target_stat.st_mode));
+		/* The text in the editor is now the only copy. */
+		if (own_file && !file_is_same(app))
+			app->doc.modified = true;
+	}
+	browse(app, app->task);
+	if (error) {
+		select_name(app, app->target);
+		app->message = error;
+	} else if (app->list.count) {
+		app->list.selected = app->target_pos < app->list.count ? app->target_pos : app->list.count - 1;
+	}
 }
 
 static void confirm(App *app, Task task) {
@@ -179,20 +246,6 @@ static void new_document(App *app) {
 	app->path[0] = '\0';
 	app->crlf = false;
 	app->screen = SCREEN_EDIT;
-}
-
-/* Remembers what the document's file looks like, to recognise it later. */
-static void note_file(App *app) {
-	struct stat st;
-	bool found = stat(app->path, &st) == 0;
-	app->file_size = found ? st.st_size : -1;
-	app->file_time = found ? st.st_mtime : 0;
-}
-
-/* False if the card was swapped or something else changed the file. */
-static bool file_is_same(const App *app) {
-	struct stat st;
-	return stat(app->path, &st) == 0 && st.st_size == app->file_size && st.st_mtime == app->file_time;
 }
 
 static void open_file(App *app, const char *path) {
@@ -294,8 +347,8 @@ static void follow_rename(char path[PATH_SIZE], const char *from, const char *to
 
 static const char *rename_target(App *app, const char *to) {
 	char from[PATH_SIZE];
-	if (snprintf(from, sizeof from, "%s%s", app->folder, app->target) >= PATH_SIZE)
-		return "The path is too long";
+	if (!target_path(app, from) || !target_is_same(app, from))
+		return "The card has changed, so nothing was renamed";
 	if (strcmp(from, to) == 0)
 		return NULL;
 	/* Only the drive can tell whether capital letters alone may change. */
@@ -416,7 +469,13 @@ static void choose(App *app) {
 		case ACTION_NEW_FILE: ask_name(app, NAME_NEW_FILE, ".txt"); break;
 		case ACTION_NEW_FOLDER: ask_name(app, NAME_NEW_FOLDER, ""); break;
 		case ACTION_RENAME: ask_name(app, NAME_RENAME, app->target); break;
+		case ACTION_DELETE: ask_delete(app); break;
 		}
+	} else if (app->screen == SCREEN_DELETE) {
+		if (app->list.selected == 1)
+			delete_target(app);
+		else
+			leave_actions(app);
 	} else if (app->screen == SCREEN_CONFIRM) {
 		bool yes = app->list.selected == 1;
 		if (app->task == TASK_SAVE) {
@@ -481,7 +540,7 @@ static void update_list(App *app, unsigned down, const Input *in) {
 	} else if (down & BUTTON_B) {
 		if (browsing)
 			go_up(app);
-		else if (app->screen == SCREEN_ACTIONS)
+		else if (app->screen == SCREEN_ACTIONS || app->screen == SCREEN_DELETE)
 			leave_actions(app);
 		else if (app->screen == SCREEN_CONFIRM && app->task == TASK_SAVE)
 			app->screen = SCREEN_NAME;

@@ -2,8 +2,11 @@
 
 #include <errno.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#include "list.h"
 
 /* Converts CRLF to LF if every line uses it; otherwise changes nothing. */
 static bool convert_crlf(Buffer *b) {
@@ -44,6 +47,11 @@ const char *file_load(const char *path, Buffer *b, bool *crlf) {
 	if (!ok) {
 		buf_free(b);
 		return "Could not read the file";
+	}
+	/* Text never contains this byte, and almost everything else does. */
+	if (memchr(b->data, '\0', st.st_size)) {
+		buf_free(b);
+		return "This is not a plain text file";
 	}
 	b->gap_start = st.st_size;
 	*crlf = convert_crlf(b);
@@ -101,4 +109,33 @@ const char *folder_create(const char *path) {
 
 const char *item_rename(const char *from, const char *to) {
 	return rename(from, to) == 0 ? NULL : explain("Could not rename it");
+}
+
+/* The path is extended while looking inside folders, then restored. */
+static bool delete_tree(char path[1024], bool is_dir) {
+	if (!is_dir)
+		return remove(path) == 0;
+
+	size_t len = strlen(path), space = 1024 - len;
+	if (space < 2)
+		return false;
+	strcpy(path + len, "/");
+	/* List everything first, as the folder must not change while it is read. */
+	List inside = { 0 };
+	bool ok = list_add_folder(&inside, path);
+	for (int i = 0; ok && i < inside.count; i++)
+		ok = snprintf(path + len, space, "/%s", inside.items[i].name) < (int)space &&
+		     delete_tree(path, inside.items[i].is_dir);
+	list_clear(&inside);
+	path[len] = '\0';
+	return ok && rmdir(path) == 0;
+}
+
+const char *item_delete(const char *path, bool is_dir) {
+	char buffer[1024];
+	if (snprintf(buffer, sizeof buffer, "%s", path) >= (int)sizeof buffer)
+		return "The path is too long";
+	if (delete_tree(buffer, is_dir))
+		return NULL;
+	return is_dir ? "Could not delete everything in the folder" : "Could not delete the file";
 }

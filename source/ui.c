@@ -143,6 +143,9 @@ static void draw_list_screen(const View *v, const App *app) {
 		snprintf(title, sizeof title, "%s %s", app->task == TASK_SAVE ? "Save in" : "Open", app->folder);
 		break;
 	case SCREEN_ACTIONS: snprintf(title, sizeof title, "%s%s", app->folder, app->target); break;
+	case SCREEN_DELETE:
+		snprintf(title, sizeof title, S_ISDIR(app->target_stat.st_mode) ? "Delete %s and everything in it?" : "Delete %s?", app->target);
+		break;
 	case SCREEN_CONFIRM:
 		strcpy(title, app->task == TASK_SAVE ? "That file already exists"
 		            : app->task == TASK_RESAVE ? "The file on the drive is missing or different"

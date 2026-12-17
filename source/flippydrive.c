@@ -202,7 +202,7 @@ static int file_fstat(struct _reent *r, void *data, struct stat *st) {
 	return 0;
 }
 
-/* The drive decides whether the file exists, because it treats some different
+/* The drive decides whether something exists, because it treats some different
    names as the same one. Only the folder it is in knows its date. */
 static int file_stat(struct _reent *r, const char *path, struct stat *st) {
 	STACK_ALIGN(flippyfileinfo, info, 1, 32);
@@ -213,16 +213,15 @@ static int file_stat(struct _reent *r, const char *path, struct stat *st) {
 		return fail(r, FLIPPY_RESULT_INVALID_NAME);
 
 	flippyresult result = open_file(info, is_flash(r), folder, false);
-	if (result != FLIPPY_RESULT_OK) {
-		if (open_dir(dir, is_flash(r), folder) != FLIPPY_RESULT_OK)
-			return fail(r, result);
+	if (result == FLIPPY_RESULT_OK) {
+		entry.size = info->file.size;
+		flippy_close(info);
+	} else if (open_dir(dir, is_flash(r), folder) == FLIPPY_RESULT_OK) {
 		flippy_closedir(dir);
 		entry.type = FLIPPY_TYPE_DIR;
-		describe(&entry, st);
-		return 0;
+	} else {
+		return fail(r, result);
 	}
-	entry.size = info->file.size;
-	flippy_close(info);
 	describe(&entry, st);
 
 	char *slash = strrchr(folder, '/');
@@ -243,6 +242,7 @@ static int file_stat(struct _reent *r, const char *path, struct stat *st) {
 	return 0;
 }
 
+/* Also removes an empty folder. The drive refuses if anything is in it. */
 static int file_unlink(struct _reent *r, const char *path) {
 	char name[FLIPPY_MAX_PATH];
 	if (!drive_path(name, path))
@@ -373,6 +373,7 @@ static int dir_close(struct _reent *r, DIR_ITER *dir) {
 	.stat_r = file_stat, \
 	.lstat_r = file_stat, \
 	.unlink_r = file_unlink, \
+	.rmdir_r = file_unlink, \
 	.rename_r = file_rename, \
 	.mkdir_r = make_dir, \
 	.fsync_r = file_sync, \

@@ -8,7 +8,7 @@
 
 /* These return NULL on success, or a short message for the user. */
 
-/* Fills an uninitialized buffer. Windows line endings are converted, and crlf
+/* Fills an uninitialized buffer. Refuses files that are not text. Windows line endings are converted, and crlf
    tells file_save() to put them back. */
 const char *file_load(const char *path, Buffer *b, bool *crlf);
 
@@ -19,5 +19,8 @@ const char *file_save(const char *path, const Buffer *b, bool crlf);
 const char *file_create(const char *path);
 const char *folder_create(const char *path);
 const char *item_rename(const char *from, const char *to); /* file or folder */
+
+/* Deletes a file, or a folder and everything in it. Stops at the first error. */
+const char *item_delete(const char *path, bool is_dir);
 
 #endif

@@ -41,11 +41,17 @@ static Input read_controller(void) {
 	return in;
 }
 
+static void redraw(App *app) {
+	ui_draw(&canvas, app, true);
+	video_present(&canvas);
+}
+
 int main(void) {
 	video_init();
 	PAD_Init();
 	if (!app_init(&app))
 		return EXIT_FAILURE;
+	app.redraw = redraw;
 	video_set_shape(&canvas, app.wide);
 
 	int idle = -1; /* so that the first frame is drawn */

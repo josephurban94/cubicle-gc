@@ -4,6 +4,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utime.h>
 
 #include "../source/app.h"
 #include "../source/canvas.h"
@@ -545,7 +546,7 @@ static void test_actions(void) {
 	/* Backing out, from the actions and from the name, changes nothing. */
 	select_item(&app, "todo.txt");
 	press(&app, BUTTON_X);
-	CHECK(app.screen == SCREEN_ACTIONS && app.list.count == 3);
+	CHECK(app.screen == SCREEN_ACTIONS && app.list.count == 4);
 	press(&app, BUTTON_B);
 	CHECK(app.screen == SCREEN_BROWSE && selected_is(&app, "todo.txt"));
 	press(&app, BUTTON_X);
@@ -634,6 +635,137 @@ static void test_actions(void) {
 		snprintf(real, sizeof real, "%s%s", card, created[i]);
 		CHECK(remove(real) == 0);
 	}
+	app_free(&app);
+}
+
+static int redraws;
+
+static void count_redraw(App *app) {
+	CHECK(app->message);
+	redraws++;
+}
+
+static bool exists(const char *name) {
+	char path[160];
+	struct stat st;
+	snprintf(path, sizeof path, "%s%s", card, name);
+	return stat(path, &st) == 0;
+}
+
+static void test_delete(void) {
+	App app;
+	app_init(&app);
+	app.redraw = count_redraw;
+	char path[160];
+	static const char *const folders[] = { "old", "old/empty", "old/inner", "old/inner/deep" };
+	for (size_t i = 0; i < sizeof folders / sizeof folders[0]; i++) {
+		snprintf(path, sizeof path, "%s%s", card, folders[i]);
+		mkdir(path, 0755);
+	}
+	write_file("old/1.txt", "1");
+	write_file("old/inner/2.txt", "2");
+	write_file("old/inner/deep/3.txt", "3");
+	write_file("older.txt", "keep");
+	write_file("open.txt", "only copy");
+
+	/* Cancel comes first, so pressing A too often is harmless. */
+	press_menu_key(&app);
+	pick(&app, "Open");
+	pick(&app, "Test card");
+	select_item(&app, "old");
+	press(&app, BUTTON_X);
+	pick(&app, "Delete");
+	CHECK(app.screen == SCREEN_DELETE && app.list.selected == 0);
+	press(&app, BUTTON_A);
+	CHECK(app.screen == SCREEN_BROWSE && selected_is(&app, "old") && exists("old/inner/deep/3.txt"));
+	press(&app, BUTTON_X);
+	pick(&app, "Delete");
+	press(&app, BUTTON_B);
+	CHECK(app.screen == SCREEN_BROWSE && exists("old/inner/deep/3.txt") && !redraws);
+
+	/* A namesake on another card is not deleted. */
+	press(&app, BUTTON_X);
+	pick(&app, "Delete");
+	snprintf(path, sizeof path, "%sold", other_card);
+	mkdir(path, 0700);
+	struct utimbuf long_ago = { 1000, 1000 };
+	utime(path, &long_ago);
+	next_card = other_card;
+	pick(&app, "Delete");
+	CHECK(app.screen == SCREEN_BROWSE && app.message && access(path, F_OK) == 0);
+	CHECK(remove(path) == 0);
+	next_card = card;
+	press(&app, BUTTON_Y);
+
+	/* A folder goes with everything in it, and nothing else does. */
+	select_item(&app, "old");
+	int pos = app.list.selected, count = app.list.count;
+	press(&app, BUTTON_X);
+	pick(&app, "Delete");
+	redraws = 0;
+	pick(&app, "Delete");
+	CHECK(app.screen == SCREEN_BROWSE && !app.message && redraws == 1);
+	CHECK(!exists("old") && exists("older.txt") && app.list.count == count - 1 && app.list.selected == pos);
+
+	/* Deleting the open file leaves its text marked as unsaved. */
+	pick(&app, "open.txt");
+	CHECK(!app.doc.modified);
+	press_menu_key(&app);
+	pick(&app, "Open");
+	select_item(&app, "open.txt");
+	press(&app, BUTTON_X);
+	pick(&app, "Delete");
+	pick(&app, "Delete");
+	CHECK(!exists("open.txt") && app.doc.modified && text_is(&app.doc, "only copy"));
+
+	/* A folder that cannot be emptied is reported. */
+	snprintf(path, sizeof path, "%sstuck", card);
+	mkdir(path, 0755);
+	write_file("stuck/a.txt", "a");
+	chmod(path, 0555);
+	press(&app, BUTTON_Y);
+	select_item(&app, "stuck");
+	press(&app, BUTTON_X);
+	pick(&app, "Delete");
+	pick(&app, "Delete");
+	if (geteuid() != 0)
+		CHECK(app.message && selected_is(&app, "stuck") && exists("stuck/a.txt"));
+	chmod(path, 0755);
+	press(&app, BUTTON_X);
+	pick(&app, "Delete");
+	pick(&app, "Delete");
+	CHECK(!exists("stuck"));
+
+	select_item(&app, "older.txt");
+	press(&app, BUTTON_X);
+	pick(&app, "Delete");
+	pick(&app, "Delete");
+	CHECK(!exists("older.txt"));
+	app_free(&app);
+}
+
+static void test_only_text_opens(void) {
+	App app;
+	app_init(&app);
+	type(&app.doc, "still here");
+	app.doc.modified = false;
+	char path[160];
+	snprintf(path, sizeof path, "%spicture.bin", card);
+	FILE *f = fopen(path, "wb");
+	fwrite("GIF\0\1", 1, 5, f);
+	fclose(f);
+	write_file("accents.txt", "caf\xc3\xa9 \xe9\t\x1b[1m\r\n");
+
+	press_menu_key(&app);
+	pick(&app, "Open");
+	pick(&app, "Test card");
+	pick(&app, "picture.bin");
+	CHECK(app.screen == SCREEN_BROWSE && app.message && text_is(&app.doc, "still here") && !app.path[0]);
+	pick(&app, "accents.txt");
+	CHECK(app.screen == SCREEN_EDIT && text_is(&app.doc, "caf\xc3\xa9 \xe9\t\x1b[1m\n"));
+	CHECK(remove(path) == 0);
+	snprintf(path, sizeof path, "%saccents.txt", card);
+	CHECK(remove(path) == 0);
 	app_free(&app);
 }
 
@@ -784,7 +916,7 @@ static void test_screens(const char *save_to) {
 	static const int heights[] = { 480, 576 };
 	canvas_init_palette();
 
-	for (int i = 0; i < 24; i++) {
+	for (int i = 0; i < 28; i++) {
 		App app;
 		app_init(&app);
 		app.wide = i & 1;
@@ -851,6 +983,8 @@ int main(int argc, char **argv) {
 	test_files();
 	test_folder_history();
 	test_actions();
+	test_delete();
+	test_only_text_opens();
 	test_swapping_cards();
 	test_held_buttons_do_not_leak();
 	test_deflicker();

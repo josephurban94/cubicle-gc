@@ -11,7 +11,7 @@ a standard controller.
 | C-stick | Move the cursor | Jump 10 items |
 | A | Press the key | Select |
 | B | Backspace | Back; in files, up a folder |
-| X | Space | In files: new file, new folder, rename |
+| X | Space | In files: new file, new folder, rename, delete |
 | Y | Shift; press twice for Shift Lock | Refresh |
 | Z | Symbols / letters | |
 | L / R | Start / end of line | Back / forward through visited folders |
@@ -32,7 +32,7 @@ After swapping a card or drive, press Y in the file list to read it again. If
 you save after swapping and the file there is not the one you opened, Cubicle
 asks before replacing it. Never remove a card while it is being written.
 
-Files can be up to 4 MB. Windows line endings are kept. Characters outside
+Only plain text files can be opened, up to 4 MB. Windows line endings are kept. Characters outside
 plain English text appear as boxes but are saved unchanged.
 
 ## Video
