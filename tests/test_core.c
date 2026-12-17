@@ -1640,6 +1640,46 @@ static void test_swapping_cards(void) {
 	app_free(&app);
 }
 
+static bool always(void *context, bool checking, int percent) {
+	(void)context;
+	(void)checking;
+	(void)percent;
+	return true;
+}
+
+/* A name of the greatest length leaves no room for the ~ of a temporary name. */
+static void test_longest_names(void) {
+	char from[400], to[400], spare[400], name[256];
+	memset(name, 'n', 255);
+	name[255] = '\0';
+	snprintf(from, sizeof from, "%s%s", slot, name);
+	name[254] = 'm';
+	snprintf(to, sizeof to, "%s%s", slot, name);
+	/* What the temporary name would be without its ~. It must be left alone. */
+	snprintf(spare, sizeof spare, "%s%.250s", slot, name);
+	FILE *f = fopen(from, "wb");
+	fputs("text", f);
+	fclose(f);
+	f = fopen(spare, "wb");
+	fputs("spare", f);
+	fclose(f);
+
+	Buffer b;
+	bool crlf, moved;
+	CHECK(file_load(from, &b, &crlf) == NULL);
+	buf_insert(&b, 0, "my ", 3);
+	CHECK(file_save(from, &b, crlf) == NULL);
+	buf_free(&b);
+	CHECK(copy_item(from, to, false, false, always, NULL) == NULL);
+	CHECK(remove(from) == 0);
+	CHECK(move_item(to, from, false, false, always, NULL, &moved) == NULL && moved);
+	CHECK(file_load(from, &b, &crlf) == NULL && b.gap_start == 7 && memcmp(b.data, "my text", 7) == 0);
+	buf_free(&b);
+	CHECK(file_load(spare, &b, &crlf) == NULL && b.gap_start == 5);
+	buf_free(&b);
+	CHECK(remove(from) == 0 && remove(spare) == 0);
+}
+
 /* A name that could not be looked up may be taken, so nothing is written to it. */
 static void test_unreadable_names(void) {
 	App app;
@@ -1862,6 +1902,7 @@ int main(int argc, char **argv) {
 	test_only_text_opens();
 	test_swapping_cards();
 	test_unreadable_names();
+	test_longest_names();
 	test_held_buttons_do_not_leak();
 	test_deflicker();
 	test_screens(argc > 1 ? argv[1] : NULL);

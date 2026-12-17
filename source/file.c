@@ -89,9 +89,18 @@ static bool text_matches(const char *path, const Buffer *b, bool crlf) {
 }
 
 const char *temporary_name(const char *path, char name[FILE_PATH_SIZE]) {
+	/* A name can have 255 characters, so a longer one is cut to make room,
+	   but not in the middle of a UTF-8 character. */
+	const char *slash = strrchr(path, '/');
+	int keep = strlen(path);
+	if (slash && strlen(slash + 1) > 250) {
+		keep = slash + 1 - path + 250;
+		while ((path[keep] & 0xC0) == 0x80)
+			keep--;
+	}
 	for (int i = 1; i < 100; i++) {
 		struct stat st;
-		if (snprintf(name, FILE_PATH_SIZE, i == 1 ? "%s~" : "%s~%d", path, i) >= FILE_PATH_SIZE)
+		if (snprintf(name, FILE_PATH_SIZE, i == 1 ? "%.*s~" : "%.*s~%d", keep, path, i) >= FILE_PATH_SIZE)
 			break;
 		if (stat(name, &st) == 0)
 			continue;
