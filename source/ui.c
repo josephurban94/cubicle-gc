@@ -113,7 +113,8 @@ static void draw_text_screen(const View *v, App *app, bool cursor_on) {
 		snprintf(title, sizeof title, "Rename %s", app->target);
 	} else if (naming) {
 		snprintf(title, sizeof title, "%s in %s", app->naming == NAME_NEW_FILE ? "New file"
-		         : app->naming == NAME_NEW_FOLDER ? "New folder" : "Save", app->folder);
+		         : app->naming == NAME_NEW_FOLDER ? "New folder"
+		         : app->naming == NAME_PASTE ? "Paste" : "Save", app->folder);
 	} else {
 		snprintf(title, sizeof title, "%s%s", app->path[0] ? path_name(app->path) : "Untitled", app->doc.modified ? " *" : "");
 		snprintf(position, sizeof position, "%u:%u", (unsigned)ed_line(ed) + 1, (unsigned)ed_column(ed) + 1);

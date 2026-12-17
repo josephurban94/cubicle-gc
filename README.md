@@ -11,7 +11,7 @@ a standard controller.
 | C-stick | Move the cursor | Jump 10 items |
 | A | Press the key | Select |
 | B | Backspace | Back; in files, up a folder |
-| X | Space | In files: new file, new folder, rename, delete |
+| X | Space | In files: copy, paste, new file, new folder, rename, delete |
 | Y | Shift; press twice for Shift Lock | Refresh |
 | Z | Symbols / letters | |
 | L / R | Start / end of line | Back / forward through visited folders |
@@ -25,15 +25,19 @@ the on-screen keyboard. The console's Reset button exits without saving.
 Cubicle finds drives in Slot A, Slot B, Serial Port 1 and Serial Port 2, plus
 GC Loader and FlippyDrive. These include SD Gecko-style adapters, SD2SP2 and USB
 Dolphin. Cards can be FAT16, FAT32 or exFAT. FlippyDrive's SD card and internal
-flash appear as two drives, and the list shows its firmware version.
-The internal flash cannot create or rename folders.
+flash appear as two drives, and the list shows its firmware version. The
+internal flash cannot create or rename folders, or copy files over 1 MB within
+itself.
+
+Copies are read back from the drive and compared with the original (SHA-256)
+before they get their final name. A copy that does not match is deleted.
 
 After swapping a card or drive, press Y in the file list to read it again. If
 you save after swapping and the file there is not the one you opened, Cubicle
 asks before replacing it. Never remove a card while it is being written.
 
-Only plain text files can be opened, up to 4 MB. Windows line endings are kept. Characters outside
-plain English text appear as boxes but are saved unchanged.
+Only plain text files can be opened, up to 4 MB. Windows line endings are kept.
+Characters outside plain English text appear as boxes but are saved unchanged.
 
 ## Video
 

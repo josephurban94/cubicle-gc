@@ -8,7 +8,9 @@
 
 #include "../source/app.h"
 #include "../source/canvas.h"
+#include "../source/copy.h"
 #include "../source/file.h"
+#include "../source/sha256.h"
 #include "../source/storage.h"
 #include "../source/ui.h"
 
@@ -256,7 +258,25 @@ static const char *next_card;
 const Place storage_places[] = { { slot, "Test card" }, { "/nonexistent/", "Empty slot" } };
 const int storage_place_count = 2;
 
+/* Damages this file as soon as it exists, as a bad card might. */
+static const char *damage_next;
+
+static void damage(void) {
+	char path[160];
+	snprintf(path, sizeof path, "%s%s", card, damage_next);
+	FILE *f = fopen(path, "r+b");
+	if (!f)
+		return;
+	int c = fgetc(f);
+	rewind(f);
+	fputc(c ^ 1, f);
+	fclose(f);
+	damage_next = NULL;
+}
+
 void storage_refresh(const char *path) {
+	if (damage_next)
+		damage();
 	if (!next_card || (path[0] && strncmp(path, slot, strlen(slot)) != 0))
 		return;
 	char link[80];
@@ -546,7 +566,7 @@ static void test_actions(void) {
 	/* Backing out, from the actions and from the name, changes nothing. */
 	select_item(&app, "todo.txt");
 	press(&app, BUTTON_X);
-	CHECK(app.screen == SCREEN_ACTIONS && app.list.count == 4);
+	CHECK(app.screen == SCREEN_ACTIONS && app.list.count == 5);
 	press(&app, BUTTON_B);
 	CHECK(app.screen == SCREEN_BROWSE && selected_is(&app, "todo.txt"));
 	press(&app, BUTTON_X);
@@ -640,9 +660,10 @@ static void test_actions(void) {
 
 static int redraws;
 
-static void count_redraw(App *app) {
+static bool count_redraw(App *app) {
 	CHECK(app->message);
 	redraws++;
+	return false;
 }
 
 static bool exists(const char *name) {
@@ -741,6 +762,176 @@ static void test_delete(void) {
 	pick(&app, "Delete");
 	pick(&app, "Delete");
 	CHECK(!exists("older.txt"));
+	app_free(&app);
+}
+
+static void test_sha256(void) {
+	static const struct {
+		const char *text;
+		int repeat;
+		const char *hash;
+	} known[] = {
+		{ "", 1, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+		{ "abc", 1, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" },
+		{ "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 1, "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1" },
+		{ "aaaaaaaaaa", 100000, "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0" },
+	};
+	for (size_t i = 0; i < sizeof known / sizeof known[0]; i++) {
+		Sha256 s;
+		uint8_t hash[32];
+		char text[65];
+		sha256_init(&s);
+		for (int n = 0; n < known[i].repeat; n++)
+			sha256_add(&s, (const uint8_t *)known[i].text, strlen(known[i].text));
+		sha256_finish(&s, hash);
+		for (int n = 0; n < 32; n++)
+			sprintf(text + 2 * n, "%02x", hash[n]);
+		CHECK(strcmp(text, known[i].hash) == 0);
+	}
+}
+
+static int stop_at_percent, last_percent;
+static bool was_checking;
+
+static bool copy_redraw(App *app) {
+	int percent = -1;
+	CHECK(app->message && sscanf(strchr(app->message, ' '), "%d", &percent) == 1);
+	CHECK(percent >= last_percent && percent <= 100);
+	last_percent = percent;
+	was_checking = strncmp(app->message, "Checking", 8) == 0;
+	return percent >= stop_at_percent;
+}
+
+static void copy_from(App *app, const char *name) {
+	select_item(app, name);
+	press(app, BUTTON_X);
+	pick(app, "Copy");
+	CHECK(app->screen == SCREEN_BROWSE && app->clipboard[0]);
+	last_percent = 0;
+}
+
+static void paste_item(App *app, const char *name) {
+	char label[160];
+	snprintf(label, sizeof label, "Paste %s", name);
+	press(app, BUTTON_X);
+	pick(app, label);
+}
+
+static void test_copy(void) {
+	App app;
+	app_init(&app);
+	app.redraw = copy_redraw;
+	stop_at_percent = 101;
+	char path[160];
+	static const char *const folders[] = { "from", "from/sub", "from/sub/empty", "to" };
+	for (size_t i = 0; i < 4; i++) {
+		snprintf(path, sizeof path, "%s%s", card, folders[i]);
+		mkdir(path, 0755);
+	}
+	write_file("from/a.txt", "alpha");
+	write_file("from/none.txt", "");
+	/* Bigger than one block, and not a whole number of them. */
+	size_t big_size = 2500000;
+	char *big = malloc(big_size), *copied = malloc(big_size + 1);
+	for (size_t i = 0; i < big_size; i++)
+		big[i] = rand();
+	snprintf(path, sizeof path, "%sfrom/sub/big.bin", card);
+	FILE *f = fopen(path, "wb");
+	fwrite(big, 1, big_size, f);
+	fclose(f);
+
+	press_menu_key(&app);
+	pick(&app, "Open");
+	pick(&app, "Test card");
+	press(&app, BUTTON_X);
+	for (int i = 0; i < app.list.count; i++)
+		CHECK(strncmp(app.list.items[i].name, "Paste", 5) != 0);
+	press(&app, BUTTON_B);
+
+	/* One file. */
+	pick(&app, "from");
+	copy_from(&app, "a.txt");
+	press(&app, BUTTON_B);
+	pick(&app, "to");
+	paste_item(&app, "a.txt");
+	CHECK(app.screen == SCREEN_BROWSE && selected_is(&app, "a.txt") && strcmp(app.message, "Copied and checked") == 0);
+	CHECK(file_is("to/a.txt", "alpha") && file_is("from/a.txt", "alpha") && app.list.count == 1);
+
+	/* The name is taken, so another is asked for until it is free. */
+	write_file("to/b.txt", "precious");
+	last_percent = 0;
+	paste_item(&app, "a.txt");
+	CHECK(app.screen == SCREEN_NAME && app.message && text_is(&app.name, "a.txt"));
+	enter_name(&app, "b.txt");
+	CHECK(app.screen == SCREEN_NAME && app.message && file_is("to/b.txt", "precious"));
+	enter_name(&app, "c.txt");
+	CHECK(selected_is(&app, "c.txt") && file_is("to/c.txt", "alpha") && file_is("to/b.txt", "precious"));
+
+	/* A folder with everything in it, even empty folders. */
+	press(&app, BUTTON_B);
+	copy_from(&app, "from");
+	pick(&app, "to");
+	was_checking = false;
+	paste_item(&app, "from");
+	CHECK(selected_is(&app, "from") && was_checking && last_percent == 100);
+	CHECK(file_is("to/from/a.txt", "alpha") && file_is("to/from/none.txt", "") && exists("to/from/sub/empty"));
+	snprintf(path, sizeof path, "%sto/from/sub/big.bin", card);
+	f = fopen(path, "rb");
+	CHECK(f && fread(copied, 1, big_size + 1, f) == big_size && memcmp(big, copied, big_size) == 0);
+	if (f)
+		fclose(f);
+	snprintf(path, sizeof path, "%sto/from", slot);
+	CHECK(item_delete(path, true) == NULL);
+	press(&app, BUTTON_Y);
+
+	/* Damage on the card is noticed, and the bad copy goes. So does a copy that
+	   the user stops, whether while copying or checking. */
+	int count = app.list.count;
+	damage_next = "to/from~/sub/big.bin";
+	last_percent = 0;
+	paste_item(&app, "from");
+	CHECK(!damage_next && strcmp(app.message, "The copy did not match the original") == 0);
+	CHECK(app.list.count == count && !exists("to/from~") && !exists("to/from"));
+	for (int percent = 20; percent <= 80; percent += 60) {
+		stop_at_percent = percent;
+		last_percent = 0;
+		paste_item(&app, "from");
+		CHECK(strncmp(app.message, "Stopped", 7) == 0 && was_checking == (percent == 80));
+		CHECK(app.screen == SCREEN_BROWSE && app.list.count == count && !exists("to/from~") && !exists("to/from"));
+	}
+	stop_at_percent = 101;
+
+	/* A file that looks like a temporary one is not touched. */
+	write_file("to/from~", "mine");
+	last_percent = 0;
+	paste_item(&app, "from");
+	CHECK(exists("to/from/a.txt") && file_is("to/from~", "mine"));
+
+	/* Not into itself, at any depth. */
+	press(&app, BUTTON_B);
+	pick(&app, "from");
+	pick(&app, "sub");
+	paste_item(&app, "from");
+	CHECK(app.message && strstr(app.message, "itself") && !exists("from/sub/from"));
+
+	/* The clipboard follows a rename, and notices when its item has gone. */
+	press(&app, BUTTON_B);
+	press(&app, BUTTON_B);
+	select_item(&app, "from");
+	press(&app, BUTTON_X);
+	pick(&app, "Rename");
+	enter_name(&app, "moved");
+	CHECK(strcmp(path_name(app.clipboard), "moved") == 0);
+	snprintf(path, sizeof path, "%smoved", slot);
+	CHECK(item_delete(path, true) == NULL);
+	press(&app, BUTTON_Y);
+	paste_item(&app, "moved");
+	CHECK(app.message && strcmp(app.message, "What you copied is no longer there") == 0);
+
+	snprintf(path, sizeof path, "%sto", slot);
+	CHECK(item_delete(path, true) == NULL);
+	free(big);
+	free(copied);
 	app_free(&app);
 }
 
@@ -984,6 +1175,8 @@ int main(int argc, char **argv) {
 	test_folder_history();
 	test_actions();
 	test_delete();
+	test_sha256();
+	test_copy();
 	test_only_text_opens();
 	test_swapping_cards();
 	test_held_buttons_do_not_leak();

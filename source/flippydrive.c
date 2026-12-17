@@ -31,6 +31,7 @@ static int fail(struct _reent *r, flippyresult result) {
 	case FLIPPY_RESULT_NO_PATH: r->_errno = ENOENT; break;
 	case FLIPPY_RESULT_EXIST: r->_errno = EEXIST; break;
 	case FLIPPY_RESULT_NOT_ENABLED: r->_errno = ENOSYS; break;
+	case FLIPPY_RESULT_TOO_MANY_OPEN_FILES: r->_errno = EMFILE; break;
 	default: r->_errno = EIO;
 	}
 	return -1;
@@ -69,14 +70,11 @@ static flippyresult delete_file(bool flash, const char *path) {
 	return flash ? flippy_flash_unlink(path) : flippy_unlink(path);
 }
 
-static bool next_entry(flippydirinfo *info, flippyfilestat *entry) {
+/* Returns FLIPPY_RESULT_NO_FILE at the end of the folder. */
+static flippyresult next_entry(flippydirinfo *info, flippyfilestat *entry) {
 	flippyfilestat *found;
-	do {
-		if (flippy_readdir(info, entry, &found) != FLIPPY_RESULT_OK || !found)
-			return false;
-		/* The drive calls a file "?" if it cannot express the name. */
-	} while (strcmp(entry->name, ".") == 0 || strcmp(entry->name, "..") == 0 || strcmp(entry->name, "?") == 0);
-	return true;
+	flippyresult result = flippy_readdir(info, entry, &found);
+	return result == FLIPPY_RESULT_OK && !found ? FLIPPY_RESULT_NO_FILE : result;
 }
 
 static void describe(const flippyfilestat *entry, struct stat *st) {
@@ -231,7 +229,7 @@ static int file_stat(struct _reent *r, const char *path, struct stat *st) {
 	strcpy(name, slash + 1);
 	slash[slash == folder] = '\0';
 	if (open_dir(dir, is_flash(r), folder) == FLIPPY_RESULT_OK) {
-		while (next_entry(dir, &entry)) {
+		while (next_entry(dir, &entry) == FLIPPY_RESULT_OK) {
 			if (strcasecmp(entry.name, name) == 0) {
 				describe(&entry, st);
 				break;
@@ -345,8 +343,9 @@ static DIR_ITER *dir_open(struct _reent *r, DIR_ITER *dir, const char *path) {
 static int dir_next(struct _reent *r, DIR_ITER *dir, char *name, struct stat *st) {
 	flippydirinfo **info = dir->dirStruct;
 	flippyfilestat entry;
-	if (!next_entry(*info, &entry))
-		return fail(r, FLIPPY_RESULT_NO_FILE);
+	flippyresult result = next_entry(*info, &entry);
+	if (result != FLIPPY_RESULT_OK)
+		return fail(r, result);
 	strcpy(name, entry.name);
 	if (st)
 		describe(&entry, st);

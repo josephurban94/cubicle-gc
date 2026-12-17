@@ -122,7 +122,7 @@ static bool delete_tree(char path[1024], bool is_dir) {
 	strcpy(path + len, "/");
 	/* List everything first, as the folder must not change while it is read. */
 	List inside = { 0 };
-	bool ok = list_add_folder(&inside, path);
+	bool complete, ok = list_add_folder(&inside, path, &complete) && complete;
 	for (int i = 0; ok && i < inside.count; i++)
 		ok = snprintf(path + len, space, "/%s", inside.items[i].name) < (int)space &&
 		     delete_tree(path, inside.items[i].is_dir);

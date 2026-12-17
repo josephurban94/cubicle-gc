@@ -1,6 +1,7 @@
 #include "list.h"
 
 #include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,18 +15,20 @@ void list_clear(List *l) {
 	memset(l, 0, sizeof *l);
 }
 
-void list_add(List *l, const char *name, bool is_dir) {
+bool list_add(List *l, const char *name, bool is_dir) {
 	if (l->count == l->capacity) {
 		int capacity = l->capacity ? l->capacity * 2 : 32;
 		ListItem *items = realloc(l->items, capacity * sizeof *items);
 		if (!items)
-			return;
+			return false;
 		l->items = items;
 		l->capacity = capacity;
 	}
 	char *copy = strdup(name);
-	if (copy)
-		l->items[l->count++] = (ListItem){ copy, is_dir };
+	if (!copy)
+		return false;
+	l->items[l->count++] = (ListItem){ copy, is_dir };
+	return true;
 }
 
 void list_move(List *l, int steps) {
@@ -49,14 +52,22 @@ static int compare(const void *a, const void *b) {
 	return strcasecmp(x->name, y->name);
 }
 
-bool list_add_folder(List *l, const char *path) {
+bool list_add_folder(List *l, const char *path, bool *complete) {
 	DIR *dir = opendir(path);
 	if (!dir)
 		return false;
 
 	int first = l->count;
-	struct dirent *entry;
-	while ((entry = readdir(dir))) {
+	*complete = true;
+	for (;;) {
+		errno = 0;
+		struct dirent *entry = readdir(dir);
+		if (!entry) {
+			/* The console's library uses ENOENT for the end of the folder. */
+			if (errno && errno != ENOENT)
+				*complete = false;
+			break;
+		}
 		if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
 			continue;
 		bool is_dir = entry->d_type == DT_DIR;
@@ -66,7 +77,8 @@ bool list_add_folder(List *l, const char *path) {
 			snprintf(full, sizeof full, "%s%s", path, entry->d_name);
 			is_dir = stat(full, &st) == 0 && S_ISDIR(st.st_mode);
 		}
-		list_add(l, entry->d_name, is_dir);
+		if (!list_add(l, entry->d_name, is_dir))
+			*complete = false;
 	}
 	closedir(dir);
 	if (l->count > first)

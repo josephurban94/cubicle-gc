@@ -41,9 +41,11 @@ static Input read_controller(void) {
 	return in;
 }
 
-static void redraw(App *app) {
+static bool redraw(App *app) {
 	ui_draw(&canvas, app, true);
 	video_present(&canvas);
+	PAD_ScanPads();
+	return PAD_ButtonsHeld(0) & PAD_BUTTON_B;
 }
 
 int main(void) {

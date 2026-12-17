@@ -6,6 +6,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 
+#include "copy.h"
 #include "file.h"
 #include "storage.h"
 
@@ -13,7 +14,6 @@
 #define PAGE_STEP 10
 
 enum { MENU_OPEN, MENU_SAVE, MENU_SAVE_AS, MENU_NEW, MENU_SHAPE, MENU_EXIT };
-enum { ACTION_NEW_FILE, ACTION_NEW_FOLDER, ACTION_RENAME, ACTION_DELETE };
 
 const char *path_name(const char *path) {
 	const char *slash = strrchr(path, '/');
@@ -66,8 +66,12 @@ static void show_folder(App *app) {
 	if (app->folder[0]) {
 		if (app->task == TASK_SAVE)
 			list_add(&app->list, SAVE_HERE, false);
-		if (list_add_folder(&app->list, app->folder))
+		bool complete;
+		if (list_add_folder(&app->list, app->folder, &complete)) {
+			if (!complete)
+				app->message = "Some of this folder could not be read";
 			return;
+		}
 		app->message = "That folder is no longer there";
 	}
 	show_devices(app);
@@ -172,6 +176,11 @@ static bool target_is_same(const App *app, const char *path) {
 	       st.st_size == old->st_size && st.st_mtime == old->st_mtime;
 }
 
+static void add_action(App *app, Action action, const char *label) {
+	app->actions[app->list.count] = action;
+	list_add(&app->list, label, false);
+}
+
 static void show_actions(App *app) {
 	if (!app->folder[0]) {
 		app->message = "Choose a drive first";
@@ -187,11 +196,18 @@ static void show_actions(App *app) {
 	}
 	app->screen = SCREEN_ACTIONS;
 	list_clear(&app->list);
-	list_add(&app->list, "New file", false);
-	list_add(&app->list, "New folder", false);
+	if (on_item)
+		add_action(app, ACTION_COPY, "Copy");
+	if (app->clipboard[0]) {
+		char label[PATH_SIZE + 8];
+		snprintf(label, sizeof label, "Paste %s", path_name(app->clipboard));
+		add_action(app, ACTION_PASTE, label);
+	}
+	add_action(app, ACTION_NEW_FILE, "New file");
+	add_action(app, ACTION_NEW_FOLDER, "New folder");
 	if (on_item) {
-		list_add(&app->list, "Rename", false);
-		list_add(&app->list, "Delete", false);
+		add_action(app, ACTION_RENAME, "Rename");
+		add_action(app, ACTION_DELETE, "Delete");
 	}
 }
 
@@ -362,6 +378,7 @@ static const char *rename_target(App *app, const char *to) {
 		return error;
 	for (int i = 0; i < app->history_count; i++)
 		follow_rename(app->history[i], from, to);
+	follow_rename(app->clipboard, from, to);
 	if (own_file) {
 		follow_rename(app->path, from, to);
 		note_file(app);
@@ -376,11 +393,54 @@ static const char *create(Naming what, const char *path) {
 	return what == NAME_NEW_FOLDER ? folder_create(path) : file_create(path);
 }
 
+static bool show_progress(void *context, bool checking, int percent) {
+	App *app = context;
+	snprintf(app->progress, sizeof app->progress, "%s %d%%   Hold B to stop", checking ? "Checking" : "Copying", percent);
+	app->message = app->progress;
+	return !app->redraw || !app->redraw(app);
+}
+
+/* Copies what is on the clipboard to a path in the folder being browsed. */
+static void paste(App *app, const char *to) {
+	const char *from = app->clipboard;
+	struct stat st;
+	storage_refresh(from);
+	storage_refresh(to);
+	bool found = stat(from, &st) == 0;
+	struct stat taken;
+	if (found && stat(to, &taken) == 0) {
+		if (app->screen != SCREEN_NAME)
+			ask_name(app, NAME_PASTE, path_name(to));
+		app->message = "That name is already taken. Choose another";
+		return;
+	}
+	app->screen = SCREEN_BROWSE;
+	show_folder(app);
+	const char *error = "What you copied is no longer there";
+	if (found)
+		error = copy_item(from, to, S_ISDIR(st.st_mode), show_progress, app);
+	browse(app, app->task);
+	select_name(app, error ? app->target : path_name(to));
+	app->message = error ? error : "Copied and checked";
+}
+
+static void paste_here(App *app) {
+	char to[PATH_SIZE];
+	if (snprintf(to, sizeof to, "%s%s", app->folder, path_name(app->clipboard)) < PATH_SIZE)
+		paste(app, to);
+	else
+		app->message = "The path is too long";
+}
+
 static void finish_name(App *app, bool replace) {
 	char path[PATH_SIZE];
 	struct stat st;
 	if (!typed_path(app, path))
 		return;
+	if (app->naming == NAME_PASTE) {
+		paste(app, path);
+		return;
+	}
 	storage_refresh(path);
 	if (app->naming != NAME_SAVE) {
 		const char *error = app->naming == NAME_RENAME ? rename_target(app, path) : create(app->naming, path);
@@ -465,11 +525,19 @@ static void choose(App *app) {
 	if (app->screen == SCREEN_BROWSE) {
 		choose_in_browser(app);
 	} else if (app->screen == SCREEN_ACTIONS) {
-		switch (app->list.selected) {
+		switch (app->actions[app->list.selected]) {
+		case ACTION_COPY:
+			if (!target_path(app, app->clipboard))
+				app->clipboard[0] = '\0';
+			leave_actions(app);
+			app->message = "Now press X in another folder to paste";
+			break;
+		case ACTION_PASTE: paste_here(app); break;
 		case ACTION_NEW_FILE: ask_name(app, NAME_NEW_FILE, ".txt"); break;
 		case ACTION_NEW_FOLDER: ask_name(app, NAME_NEW_FOLDER, ""); break;
 		case ACTION_RENAME: ask_name(app, NAME_RENAME, app->target); break;
 		case ACTION_DELETE: ask_delete(app); break;
+		case ACTION_COUNT: break;
 		}
 	} else if (app->screen == SCREEN_DELETE) {
 		if (app->list.selected == 1)
@@ -634,8 +702,9 @@ bool app_update(App *app, const Input *in) {
 	else
 		update_list(app, down, in);
 
-	/* A press that changes the screen must not also act on the new one. */
+	/* Whatever is held when the screen changes must not also act on the new one.
+	   That may differ from this frame's input if the work took a while. */
 	if (app->screen != before)
-		app->ignored = in->buttons;
+		app->ignored = ~0u;
 	return active;
 }

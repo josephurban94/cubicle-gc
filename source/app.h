@@ -32,7 +32,9 @@ typedef enum {
 } Task;
 
 /* What the name being typed is for. */
-typedef enum { NAME_SAVE, NAME_NEW_FILE, NAME_NEW_FOLDER, NAME_RENAME } Naming;
+typedef enum { NAME_SAVE, NAME_NEW_FILE, NAME_NEW_FOLDER, NAME_RENAME, NAME_PASTE } Naming;
+
+typedef enum { ACTION_NEW_FILE, ACTION_NEW_FOLDER, ACTION_PASTE, ACTION_COPY, ACTION_RENAME, ACTION_DELETE, ACTION_COUNT } Action;
 
 typedef struct App App;
 struct App {
@@ -51,13 +53,18 @@ struct App {
 	char folder[PATH_SIZE]; /* ends in a slash; empty for the list of devices */
 	char target[PATH_SIZE]; /* the item in folder that actions apply to; may be empty */
 	int target_pos;
+	Action actions[ACTION_COUNT]; /* what each item in the list of actions does */
 	struct stat target_stat;
 	char history[HISTORY_SIZE][PATH_SIZE]; /* folders visited, for Back and Forward */
 	int history_count, history_pos;
 	const char *message;    /* shown until the next input; may be NULL */
 
-	/* If set, shows the screen at once. Called before work that takes a while. */
-	void (*redraw)(App *app);
+	char clipboard[PATH_SIZE]; /* what Paste will copy; may be empty */
+	char progress[48];
+
+	/* If set, shows the screen at once and tells whether B is held. Called during
+	   work that takes a while. */
+	bool (*redraw)(App *app);
 
 	bool wide; /* the TV shows the picture in 16:9 */
 	bool quit;
