@@ -231,8 +231,7 @@ static const char *run_copy(Job *j, const char *to, bool is_dir, bool replace) {
 	bool ok = walk(j, is_dir, copy);
 	if (ok) {
 		/* Forget what was read and written, so that checking uses the drive. */
-		storage_refresh(j->from);
-		storage_refresh(j->to);
+		refresh_drives(j->from, j->to);
 		j->checking = true;
 		ok = walk(j, is_dir, check);
 	}
@@ -290,6 +289,20 @@ static const char *run_move(Job *j, const char *from, const char *to, bool is_di
 	if (memcmp(before, after, sizeof after) != 0)
 		return "Moved, but its contents have changed";
 	return replace && remove(old) != 0 ? "Moved. The old file has ~ added" : NULL;
+}
+
+/* A path names a drive by starting with its root, so two paths that start with
+   the same roots are refreshed the same way. An empty path means every drive. */
+void refresh_drives(const char *a, const char *b) {
+	storage_refresh(a);
+	bool same = a[0] && b[0];
+	for (int i = 0; i < storage_place_count && same; i++) {
+		const char *root = storage_places[i].path;
+		size_t len = strlen(root);
+		same = (strncmp(a, root, len) == 0) == (strncmp(b, root, len) == 0);
+	}
+	if (!same)
+		storage_refresh(b);
 }
 
 bool path_is_inside(const char *path, const char *folder) {

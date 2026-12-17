@@ -7,6 +7,9 @@
 /* Called often while copying. Returns false to stop. */
 typedef bool (*CopyProgress)(void *context, bool checking, int percent);
 
+/* Reconnects the drives that hold both paths, the same drive only once. */
+void refresh_drives(const char *a, const char *b);
+
 /* True if path is somewhere inside the folder. */
 bool path_is_inside(const char *path, const char *folder);
 

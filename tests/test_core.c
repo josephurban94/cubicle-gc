@@ -336,7 +336,10 @@ int __wrap_remove(const char *path) {
 	return __real_remove(path);
 }
 
+static int refreshes;
+
 void storage_refresh(const char *path) {
+	refreshes++;
 	if (damage_next)
 		damage();
 	if (!next_card || (path[0] && strncmp(path, slot, strlen(slot)) != 0))
@@ -1721,6 +1724,27 @@ static void test_longest_names(void) {
 	CHECK(remove(from) == 0 && remove(spare) == 0);
 }
 
+/* Each drive is reconnected once before checking, not once per path on it. */
+static void test_refresh_once(void) {
+	char from[160], to[160], elsewhere[160];
+	snprintf(from, sizeof from, "%sonce.txt", slot);
+	snprintf(to, sizeof to, "%stwice.txt", slot);
+	snprintf(elsewhere, sizeof elsewhere, "%sonce.txt", second_slot);
+	FILE *f = fopen(from, "wb");
+	fputs("text", f);
+	fclose(f);
+	refreshes = 0;
+	CHECK(copy_item(from, to, false, false, always, NULL) == NULL && refreshes == 1);
+	refreshes = 0;
+	refresh_drives(from, elsewhere);
+	CHECK(refreshes == 2);
+	refreshes = 0;
+	/* An empty path means every drive, even beside a path on none of them. */
+	refresh_drives("/nowhere/once.txt", "");
+	CHECK(refreshes == 2);
+	CHECK(remove(from) == 0 && remove(to) == 0);
+}
+
 /* Whatever can be typed and saved can be opened again. */
 static void test_size_limit(void) {
 	char path[128];
@@ -2004,6 +2028,7 @@ int main(int argc, char **argv) {
 	test_read_only_file();
 	test_size_limit();
 	test_longest_names();
+	test_refresh_once();
 	test_held_buttons_do_not_leak();
 	test_deflicker();
 	test_screens(argc > 1 ? argv[1] : NULL);

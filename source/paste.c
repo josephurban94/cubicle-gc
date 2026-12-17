@@ -209,8 +209,7 @@ static void continue_paste(App *app, Choice choice) {
 	const char *error = NULL;
 	app->screen = SCREEN_BROWSE;
 	show_folder(app);
-	storage_refresh(app->paste_from);
-	storage_refresh(app->paste_to);
+	refresh_drives(app->paste_from, app->paste_to);
 
 	while (app->paste_items.count && !error) {
 		bool is_dir = next_item(app)->is_dir, merging = next_item(app)->name[0], replace = false;
@@ -302,8 +301,7 @@ void paste_choose(App *app) {
 void paste_as(App *app, const char *path) {
 	char from[PATH_SIZE], to[PATH_SIZE];
 	struct stat st;
-	storage_refresh(app->paste_from);
-	storage_refresh(path);
+	refresh_drives(app->paste_from, path);
 	if (stat(path, &st) == 0) {
 		app->message = "That name is already taken. Choose another";
 		return;
