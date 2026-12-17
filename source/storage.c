@@ -2,6 +2,7 @@
 
 #include <fat.h>
 #include <gccore.h>
+#include <ogc/lwp_watchdog.h>
 #include <ogc/mmce.h>
 #include <stdio.h>
 #include <string.h>
@@ -105,12 +106,22 @@ static bool connect_interface(const char *name, DISC_INTERFACE *interface) {
 	return false;
 }
 
-static void connect(int place) {
+static bool connect(int place) {
 	char name[16];
 	drive_name(place, name);
 	for (int i = 0; i < 2 && interfaces[place][i]; i++)
 		if (connect_interface(name, interfaces[place][i]))
-			return;
+			return true;
+	return false;
+}
+
+/* With nothing on the disc port, looking for a GC Loader takes 10 seconds or
+   more to fail. After that, only the user's own refresh looks again. An open
+   lid fails at once and is not remembered. */
+static bool no_loader;
+
+void storage_look_again(void) {
+	no_loader = false;
 }
 
 void storage_refresh(const char *path) {
@@ -119,8 +130,13 @@ void storage_refresh(const char *path) {
 	for (int i = 0; i < DISK_COUNT; i++) {
 		const char *root = storage_places[i].path;
 		if (!path[0] || strncmp(path, root, strlen(root)) == 0) {
+			bool loader = interfaces[i][0] == &__io_gcode;
 			disconnect(i);
-			connect(i);
+			if (loader && no_loader && !path[0])
+				continue;
+			uint64_t start = gettime();
+			if (!connect(i) && loader && diff_sec(start, gettime()) >= 5)
+				no_loader = true;
 		}
 	}
 	const char *version = path[0] ? NULL : flippydrive_connect();

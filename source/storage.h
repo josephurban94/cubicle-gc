@@ -15,6 +15,10 @@ extern const int storage_place_count;
    so the next read comes from the card itself. */
 void storage_refresh(const char *path);
 
+/* Call when the user asks for a refresh. Until then, a drive that took very
+   long to be found missing is not looked for again. */
+void storage_look_again(void);
+
 /* Disconnects every drive. */
 void storage_close(void);
 

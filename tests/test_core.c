@@ -338,6 +338,9 @@ int __wrap_remove(const char *path) {
 
 static int refreshes;
 
+void storage_look_again(void) {
+}
+
 void storage_refresh(const char *path) {
 	refreshes++;
 	if (damage_next)

@@ -626,6 +626,7 @@ static void update_list(App *app, unsigned down, const Input *in) {
 
 	bool browsing = app->screen == SCREEN_BROWSE;
 	if (browsing && down & BUTTON_Y) {
+		storage_look_again();
 		refresh_browser(app);
 	} else if (browsing && down & BUTTON_L) {
 		move_in_history(app, -1);
