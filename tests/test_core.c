@@ -120,6 +120,34 @@ static void test_vertical_movement(void) {
 	ed_free(&e);
 }
 
+/* The kept line number must match a count from the start after any edit. */
+static void test_line_number(void) {
+	Editor e;
+	ed_init(&e);
+	srand(2);
+	for (int step = 0; step < 20000; step++) {
+		switch (rand() % 10) {
+		case 0: ed_insert(&e, '\n'); break;
+		case 1: ed_insert(&e, rand() % 2 ? '\t' : 'a' + rand() % 26); break;
+		case 2: ed_backspace(&e); break;
+		case 3: ed_delete(&e); break;
+		case 4: ed_left(&e); break;
+		case 5: ed_right(&e); break;
+		case 6: ed_up(&e); break;
+		case 7: ed_down(&e); break;
+		case 8: ed_home(&e); break;
+		case 9: ed_end(&e); break;
+		}
+		size_t line = 0;
+		for (size_t i = 0; i < e.cursor; i++)
+			line += buf_at(&e.buf, i) == '\n';
+		CHECK(ed_line(&e) == line);
+		if (ed_line(&e) != line)
+			break;
+	}
+	ed_free(&e);
+}
+
 static void test_tabs(void) {
 	Editor e;
 	ed_init(&e);
@@ -603,7 +631,7 @@ static void enter_name(App *app, const char *name) {
 	Editor *e = &app->name;
 	CHECK(app->screen == SCREEN_NAME);
 	buf_delete(&e->buf, 0, buf_len(&e->buf));
-	e->cursor = 0;
+	e->cursor = e->line = 0;
 	type(e, name);
 	press(app, BUTTON_START);
 }
@@ -1953,6 +1981,7 @@ int main(int argc, char **argv) {
 	test_buffer_matches_model();
 	test_editing();
 	test_vertical_movement();
+	test_line_number();
 	test_tabs();
 	test_scrolling();
 	test_keyboard_covers_ascii();

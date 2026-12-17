@@ -29,10 +29,7 @@ size_t ed_column(const Editor *e) {
 }
 
 size_t ed_line(const Editor *e) {
-	size_t line = 0;
-	for (size_t i = 0; i < e->cursor; i++)
-		line += buf_at(&e->buf, i) == '\n';
-	return line;
+	return e->line;
 }
 
 /* Last position on the line at start whose column does not exceed goal. */
@@ -64,6 +61,7 @@ bool ed_insert(Editor *e, char c) {
 	if (buf_len(&e->buf) >= FILE_MAX_SIZE || !buf_insert(&e->buf, e->cursor, &c, 1))
 		return false;
 	e->cursor++;
+	e->line += c == '\n';
 	e->goal_col = ed_column(e);
 	e->modified = true;
 	return true;
@@ -73,6 +71,7 @@ void ed_backspace(Editor *e) {
 	if (e->cursor == 0)
 		return;
 	e->cursor--;
+	e->line -= buf_at(&e->buf, e->cursor) == '\n';
 	buf_delete(&e->buf, e->cursor, 1);
 	e->goal_col = ed_column(e);
 	e->modified = true;
@@ -87,27 +86,35 @@ void ed_delete(Editor *e) {
 }
 
 void ed_left(Editor *e) {
-	if (e->cursor > 0)
+	if (e->cursor > 0) {
 		e->cursor--;
+		e->line -= buf_at(&e->buf, e->cursor) == '\n';
+	}
 	e->goal_col = ed_column(e);
 }
 
 void ed_right(Editor *e) {
-	if (e->cursor < buf_len(&e->buf))
+	if (e->cursor < buf_len(&e->buf)) {
+		e->line += buf_at(&e->buf, e->cursor) == '\n';
 		e->cursor++;
+	}
 	e->goal_col = ed_column(e);
 }
 
 void ed_up(Editor *e) {
 	size_t start = line_start(e, e->cursor);
-	if (start > 0)
+	if (start > 0) {
 		e->cursor = pos_at_column(e, line_start(e, start - 1), e->goal_col);
+		e->line--;
+	}
 }
 
 void ed_down(Editor *e) {
 	size_t end = line_end(e, e->cursor);
-	if (end < buf_len(&e->buf))
+	if (end < buf_len(&e->buf)) {
 		e->cursor = pos_at_column(e, end + 1, e->goal_col);
+		e->line++;
+	}
 }
 
 void ed_home(Editor *e) {

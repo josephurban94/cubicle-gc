@@ -341,7 +341,7 @@ void ask_name(App *app, Naming naming, const char *suggestion) {
 	app->naming = naming;
 	app->screen = SCREEN_NAME;
 	buf_delete(&name->buf, 0, buf_len(&name->buf));
-	name->cursor = name->goal_col = name->top = name->left = 0;
+	name->cursor = name->line = name->goal_col = name->top = name->left = 0;
 	for (const char *c = suggestion; *c; c++)
 		ed_insert(name, *c);
 	/* Leave the cursor where typing a name is most useful. */

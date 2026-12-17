@@ -9,11 +9,13 @@
 typedef struct {
 	Buffer buf;
 	size_t cursor;   /* offset of the character under the cursor */
+	size_t line;     /* line of the cursor; counting it on every draw is slow */
 	size_t goal_col; /* column that up/down try to return to */
 	size_t top;      /* offset of the first visible line */
 	size_t left;     /* first visible column */
 	bool modified;
 } Editor;
+/* Code that sets cursor or changes buf directly must keep line right. */
 
 bool ed_init(Editor *e);
 void ed_free(Editor *e);
