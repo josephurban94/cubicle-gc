@@ -163,6 +163,12 @@ bool file_is_same(const App *app) {
 	return stat(app->path, &st) == 0 && st.st_size == app->file_size && st.st_mtime == app->file_time;
 }
 
+/* What has this name now. All zero if nothing does. */
+static void look(const char *path, struct stat *st) {
+	if (stat(path, st) != 0)
+		memset(st, 0, sizeof *st);
+}
+
 static bool target_path(const App *app, char path[PATH_SIZE]) {
 	return snprintf(path, PATH_SIZE, "%s%s", app->folder, app->target) < PATH_SIZE;
 }
@@ -305,10 +311,19 @@ static void begin(App *app, Task task) {
 	switch (task) {
 	case TASK_OPEN:
 	case TASK_SAVE: browse(app, task); break;
-	case TASK_RESAVE:
+	case TASK_RESAVE: {
+		/* The user agreed to replace what was there when asked, not this. */
+		struct stat st;
 		storage_refresh(app->path);
-		save_file(app, app->path);
+		look(app->path, &st);
+		if (same_item(&st, &app->taken_stat)) {
+			save_file(app, app->path);
+		} else {
+			app->screen = SCREEN_EDIT;
+			app->message = "The card has changed again, so nothing was saved";
+		}
 		break;
+	}
 	case TASK_NEW: new_document(app); break;
 	case TASK_EXIT: app->quit = true; break;
 	}
@@ -439,19 +454,27 @@ static void finish_name(App *app, bool replace) {
 		select_name(app, path_name(path));
 		return;
 	}
-	if (stat(path, &st) == 0) {
+	bool found = stat(path, &st) == 0;
+	if (!found && errno != ENOENT) {
+		app->message = NAME_UNKNOWN;
+		return;
+	}
+	/* The user agreed to replace the file that was there when asked. */
+	if (replace && (!found || !same_item(&st, &app->taken_stat))) {
+		app->message = "The card has changed, so nothing was replaced";
+		return;
+	}
+	if (found) {
 		if (S_ISDIR(st.st_mode)) {
 			app->message = "A folder already has that name";
 			return;
 		}
 		bool own_file = strcmp(path, app->path) == 0 && file_is_same(app);
 		if (!replace && !own_file) {
+			app->taken_stat = st;
 			confirm(app, TASK_SAVE);
 			return;
 		}
-	} else if (errno != ENOENT) {
-		app->message = NAME_UNKNOWN;
-		return;
 	}
 	save_file(app, path);
 }
@@ -569,10 +592,12 @@ static void choose(App *app) {
 				break;
 			}
 			storage_refresh(app->path);
-			if (file_is_same(app))
+			if (file_is_same(app)) {
 				save_file(app, app->path);
-			else
+			} else {
+				look(app->path, &app->taken_stat);
 				confirm(app, TASK_RESAVE);
+			}
 			break;
 		case MENU_SAVE_AS: begin(app, TASK_SAVE); break;
 		case MENU_NEW: begin_or_confirm(app, TASK_NEW); break;

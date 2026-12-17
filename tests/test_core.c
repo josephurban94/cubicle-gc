@@ -1590,6 +1590,50 @@ static void test_swapping_cards(void) {
 	press(&app, BUTTON_START);
 	CHECK(app.screen == SCREEN_CONFIRM && app.task == TASK_SAVE);
 
+	/* A yes is only for the file the question was about. */
+	char other_first[128], text2[32] = "";
+	snprintf(other_first, sizeof other_first, "%sfirst.txt", other_card);
+	f = fopen(other_first, "wb");
+	fputs("precious", f);
+	fclose(f);
+	next_card = card;
+	press(&app, BUTTON_B);
+	press_menu_key(&app);
+	pick(&app, "first.txt");
+	press(&app, BUTTON_START);
+	CHECK(app.screen == SCREEN_CONFIRM && app.task == TASK_SAVE);
+	next_card = other_card;
+	pick(&app, "Replace it");
+	CHECK(app.screen == SCREEN_NAME && app.message && strstr(app.message, "nothing was replaced"));
+	f = fopen(other_first, "rb");
+	CHECK(f && fgets(text2, sizeof text2, f) && strcmp(text2, "precious") == 0);
+	fclose(f);
+	next_card = card;
+	press(&app, BUTTON_START);
+	pick(&app, "Replace it");
+	CHECK(app.screen == SCREEN_EDIT && file_is("first.txt", "!first card"));
+
+	/* The same for Save, when the file was missing at the question. */
+	CHECK(remove(other_first) == 0);
+	ed_insert(&app.doc, '?');
+	next_card = other_card;
+	press_menu_key(&app);
+	pick(&app, "Save");
+	CHECK(app.screen == SCREEN_CONFIRM && app.task == TASK_RESAVE);
+	f = fopen(other_first, "wb");
+	fputs("precious", f);
+	fclose(f);
+	pick(&app, "Save anyway");
+	CHECK(app.screen == SCREEN_EDIT && app.doc.modified && app.message && strstr(app.message, "nothing was saved"));
+	f = fopen(other_first, "rb");
+	CHECK(f && fgets(text2, sizeof text2, f) && strcmp(text2, "precious") == 0);
+	fclose(f);
+	CHECK(remove(other_first) == 0);
+	press_menu_key(&app);
+	pick(&app, "Save");
+	pick(&app, "Save anyway");
+	CHECK(!app.doc.modified && remove(other_first) == 0);
+
 	next_card = card;
 	storage_refresh("");
 	CHECK(remove(path) == 0);
