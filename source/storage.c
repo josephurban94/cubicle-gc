@@ -26,7 +26,7 @@ const Place storage_places[] = {
 	{ "carda:/", "Slot A" },
 	{ "sp1:/", "Serial Port 1" },
 	{ "cardb:/", "Slot B" },
-	{ "sp2:/", "Serial Port 2 (SD2SP2)" },
+	{ "sp2:/", "Serial Port 2" },
 	{ "dvd:/", "Disc drive (GC Loader)" },
 	{ "fldrv:/", "FlippyDrive SD card" },
 	{ "fdffs:/", flash_label },
