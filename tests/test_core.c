@@ -293,17 +293,21 @@ static void press(App *app, unsigned buttons) {
 	app_update(app, &(Input){ 0 });
 }
 
-/* Selects an item by name and presses A. */
-static void pick(App *app, const char *name) {
+static void select_item(App *app, const char *name) {
 	for (int i = 0; i < app->list.count; i++) {
 		if (strcmp(app->list.items[i].name, name) == 0) {
 			app->list.selected = i;
-			press(app, BUTTON_A);
 			return;
 		}
 	}
 	printf("no such item: %s\n", name);
 	failures++;
+}
+
+/* Selects an item by name and presses A. */
+static void pick(App *app, const char *name) {
+	select_item(app, name);
+	press(app, BUTTON_A);
 }
 
 static void press_menu_key(App *app) {
@@ -515,6 +519,124 @@ static void test_folder_history(void) {
 	app_free(&app);
 }
 
+/* Replaces the suggested name and presses Start. */
+static void enter_name(App *app, const char *name) {
+	Editor *e = &app->name;
+	CHECK(app->screen == SCREEN_NAME);
+	buf_delete(&e->buf, 0, buf_len(&e->buf));
+	e->cursor = 0;
+	type(e, name);
+	press(app, BUTTON_START);
+}
+
+static void test_actions(void) {
+	App app;
+	app_init(&app);
+	char real[128], path[128];
+	write_file("todo.txt", "milk");
+	write_file("other.txt", "other");
+
+	press_menu_key(&app);
+	pick(&app, "Open");
+	press(&app, BUTTON_X); /* there is nothing to do among the drives */
+	CHECK(app.screen == SCREEN_BROWSE && app.message);
+	pick(&app, "Test card");
+
+	/* Backing out, from the actions and from the name, changes nothing. */
+	select_item(&app, "todo.txt");
+	press(&app, BUTTON_X);
+	CHECK(app.screen == SCREEN_ACTIONS && app.list.count == 3);
+	press(&app, BUTTON_B);
+	CHECK(app.screen == SCREEN_BROWSE && selected_is(&app, "todo.txt"));
+	press(&app, BUTTON_X);
+	pick(&app, "Rename");
+	CHECK(text_is(&app.name, "todo.txt"));
+	press_menu_key(&app);
+	CHECK(app.screen == SCREEN_BROWSE && selected_is(&app, "todo.txt"));
+
+	/* New folder and new file. Neither may replace anything. */
+	press(&app, BUTTON_X);
+	pick(&app, "New folder");
+	enter_name(&app, "other.txt");
+	CHECK(app.screen == SCREEN_NAME && app.message && file_is("other.txt", "other"));
+	enter_name(&app, "lists");
+	CHECK(app.screen == SCREEN_BROWSE && selected_is(&app, "lists") && app.list.items[app.list.selected].is_dir);
+	press(&app, BUTTON_A);
+	press(&app, BUTTON_X);
+	CHECK(app.list.count == 2); /* the folder is empty, so nothing to rename */
+	pick(&app, "New file");
+	CHECK(text_is(&app.name, ".txt"));
+	enter_name(&app, "a.txt");
+	CHECK(selected_is(&app, "a.txt") && file_is("lists/a.txt", ""));
+	press(&app, BUTTON_B);
+	press(&app, BUTTON_X);
+	pick(&app, "New file");
+	enter_name(&app, "todo.txt");
+	CHECK(app.screen == SCREEN_NAME && app.message && file_is("todo.txt", "milk"));
+	press_menu_key(&app);
+
+	/* Rename, including the extension, but not over another file. */
+	select_item(&app, "todo.txt");
+	press(&app, BUTTON_X);
+	pick(&app, "Rename");
+	enter_name(&app, "other.txt");
+	CHECK(app.screen == SCREEN_NAME && app.message && file_is("other.txt", "other") && file_is("todo.txt", "milk"));
+	enter_name(&app, "todo.md");
+	CHECK(selected_is(&app, "todo.md") && file_is("todo.md", "milk") && !file_is("todo.txt", "milk"));
+	press(&app, BUTTON_X);
+	pick(&app, "Rename");
+	enter_name(&app, "TODO.md");
+	CHECK(selected_is(&app, "TODO.md") && file_is("TODO.md", "milk"));
+	press(&app, BUTTON_X);
+	pick(&app, "Rename");
+	press(&app, BUTTON_START); /* unchanged */
+	CHECK(app.screen == SCREEN_BROWSE && file_is("TODO.md", "milk"));
+
+	/* The open document and the history follow a renamed folder. */
+	pick(&app, "lists");
+	pick(&app, "a.txt");
+	press_menu_key(&app);
+	pick(&app, "Open");
+	press(&app, BUTTON_B);
+	CHECK(selected_is(&app, "lists"));
+	press(&app, BUTTON_X);
+	pick(&app, "Rename");
+	enter_name(&app, "notes");
+	snprintf(path, sizeof path, "%snotes/a.txt", slot);
+	CHECK(selected_is(&app, "notes") && strcmp(app.path, path) == 0);
+	press(&app, BUTTON_L);
+	CHECK(selected_is(&app, "a.txt"));
+	press(&app, BUTTON_B);
+	press(&app, BUTTON_B);
+	press(&app, BUTTON_B);
+	type(&app.doc, "eggs");
+	press_menu_key(&app);
+	pick(&app, "Save");
+	CHECK(app.screen == SCREEN_EDIT && file_is("notes/a.txt", "eggs"));
+
+	/* The same actions work while choosing where to save. */
+	press_menu_key(&app);
+	pick(&app, "Save as");
+	pick(&app, "Test card");
+	app.list.selected = 0;
+	press(&app, BUTTON_X);
+	CHECK(app.list.count == 2); /* "Save in this folder" cannot be renamed */
+	pick(&app, "New folder");
+	enter_name(&app, "new");
+	CHECK(selected_is(&app, "new") && app.task == TASK_SAVE);
+	press(&app, BUTTON_A);
+	pick(&app, "[Save in this folder]");
+	enter_name(&app, "b.txt");
+	CHECK(app.screen == SCREEN_EDIT && file_is("new/b.txt", "eggs"));
+
+	static const char *const created[] = { "new/b.txt", "new", "notes/a.txt", "notes", "TODO.md", "other.txt" };
+	for (size_t i = 0; i < sizeof created / sizeof created[0]; i++) {
+		snprintf(real, sizeof real, "%s%s", card, created[i]);
+		CHECK(remove(real) == 0);
+	}
+	app_free(&app);
+}
+
 static void test_swapping_cards(void) {
 	App app;
 	app_init(&app);
@@ -662,7 +784,7 @@ static void test_screens(const char *save_to) {
 	static const int heights[] = { 480, 576 };
 	canvas_init_palette();
 
-	for (int i = 0; i < 20; i++) {
+	for (int i = 0; i < 24; i++) {
 		App app;
 		app_init(&app);
 		app.wide = i & 1;
@@ -728,6 +850,7 @@ int main(int argc, char **argv) {
 	test_stick();
 	test_files();
 	test_folder_history();
+	test_actions();
 	test_swapping_cards();
 	test_held_buttons_do_not_leak();
 	test_deflicker();

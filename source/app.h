@@ -14,10 +14,11 @@
 
 typedef enum {
 	SCREEN_EDIT,
-	SCREEN_NAME, /* typing a file name */
+	SCREEN_NAME, /* typing a name */
 	SCREEN_MENU,
 	SCREEN_BROWSE,
 	SCREEN_CONFIRM,
+	SCREEN_ACTIONS, /* what to do in the folder being browsed */
 } Screen;
 
 /* What browsing or confirming will lead to. */
@@ -29,6 +30,9 @@ typedef enum {
 	TASK_EXIT,
 } Task;
 
+/* What the name being typed is for. */
+typedef enum { NAME_SAVE, NAME_NEW_FILE, NAME_NEW_FOLDER, NAME_RENAME } Naming;
+
 typedef struct {
 	Editor doc;
 	char path[PATH_SIZE]; /* empty until the document has a file */
@@ -39,9 +43,11 @@ typedef struct {
 	Screen screen;
 	Task task;
 	Keyboard keyboard;
+	Naming naming;
 	Editor name;
 	List list;
 	char folder[PATH_SIZE]; /* ends in a slash; empty for the list of devices */
+	char target[PATH_SIZE]; /* the item in folder that actions apply to; may be empty */
 	char history[HISTORY_SIZE][PATH_SIZE]; /* folders visited, for Back and Forward */
 	int history_count, history_pos;
 	const char *message;    /* shown until the next input; may be NULL */

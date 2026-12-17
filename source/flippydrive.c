@@ -30,6 +30,7 @@ static int fail(struct _reent *r, flippyresult result) {
 	case FLIPPY_RESULT_NO_FILE:
 	case FLIPPY_RESULT_NO_PATH: r->_errno = ENOENT; break;
 	case FLIPPY_RESULT_EXIST: r->_errno = EEXIST; break;
+	case FLIPPY_RESULT_NOT_ENABLED: r->_errno = ENOSYS; break;
 	default: r->_errno = EIO;
 	}
 	return -1;
@@ -266,9 +267,17 @@ static bool flash_file_is(const char *path, const u8 *data, u32 size) {
 }
 
 /* The internal flash cannot rename, so copy the file and check the copy before
-   deleting the original. Only one file at a time can be open there. */
+   deleting the original. Only one file at a time can be open there. This does
+   not work for folders, or if only capital letters change. */
 static flippyresult flash_rename(const char *from, const char *to) {
 	STACK_ALIGN(flippyfileinfo, info, 1, 32);
+	STACK_ALIGN(flippydirinfo, dir, 1, 32);
+	if (strcasecmp(from, to) == 0)
+		return FLIPPY_RESULT_NOT_ENABLED;
+	if (open_dir(dir, true, from) == FLIPPY_RESULT_OK) {
+		flippy_closedir(dir);
+		return FLIPPY_RESULT_NOT_ENABLED;
+	}
 	flippyresult result = open_file(info, true, to, false);
 	if (result == FLIPPY_RESULT_OK) {
 		flippy_close(info);
@@ -306,6 +315,16 @@ static int file_rename(struct _reent *r, const char *old_path, const char *new_p
 	if (!drive_path(from, old_path) || !drive_path(to, new_path))
 		return fail(r, FLIPPY_RESULT_INVALID_NAME);
 	flippyresult result = is_flash(r) ? flash_rename(from, to) : flippy_rename(from, to);
+	return result == FLIPPY_RESULT_OK ? 0 : fail(r, result);
+}
+
+/* The internal flash cannot do this. */
+static int make_dir(struct _reent *r, const char *path, int mode) {
+	(void)mode;
+	char name[FLIPPY_MAX_PATH];
+	if (!drive_path(name, path))
+		return fail(r, FLIPPY_RESULT_INVALID_NAME);
+	flippyresult result = is_flash(r) ? FLIPPY_RESULT_NOT_ENABLED : flippy_mkdir(name);
 	return result == FLIPPY_RESULT_OK ? 0 : fail(r, result);
 }
 
@@ -355,6 +374,7 @@ static int dir_close(struct _reent *r, DIR_ITER *dir) {
 	.lstat_r = file_stat, \
 	.unlink_r = file_unlink, \
 	.rename_r = file_rename, \
+	.mkdir_r = make_dir, \
 	.fsync_r = file_sync, \
 	.dirStateSize = sizeof(flippydirinfo *), \
 	.diropen_r = dir_open, \

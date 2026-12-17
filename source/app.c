@@ -3,6 +3,7 @@
 #include <dirent.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 
 #include "file.h"
@@ -12,6 +13,7 @@
 #define PAGE_STEP 10
 
 enum { MENU_OPEN, MENU_SAVE, MENU_SAVE_AS, MENU_NEW, MENU_SHAPE, MENU_EXIT };
+enum { ACTION_NEW_FILE, ACTION_NEW_FOLDER, ACTION_RENAME };
 
 const char *path_name(const char *path) {
 	const char *slash = strrchr(path, '/');
@@ -143,6 +145,21 @@ static void browse(App *app, Task task) {
 	show_folder(app);
 }
 
+static void show_actions(App *app) {
+	if (!app->folder[0]) {
+		app->message = "Choose a drive first";
+		return;
+	}
+	bool on_item = app->list.count && !(app->task == TASK_SAVE && app->list.selected == 0);
+	snprintf(app->target, sizeof app->target, "%s", on_item ? app->list.items[app->list.selected].name : "");
+	app->screen = SCREEN_ACTIONS;
+	list_clear(&app->list);
+	list_add(&app->list, "New file", false);
+	list_add(&app->list, "New folder", false);
+	if (on_item)
+		list_add(&app->list, "Rename", false);
+}
+
 static void confirm(App *app, Task task) {
 	app->task = task;
 	app->screen = SCREEN_CONFIRM;
@@ -231,8 +248,9 @@ static void begin_or_confirm(App *app, Task task) {
 		begin(app, task);
 }
 
-static void ask_name(App *app, const char *suggestion) {
+static void ask_name(App *app, Naming naming, const char *suggestion) {
 	Editor *name = &app->name;
+	app->naming = naming;
 	app->screen = SCREEN_NAME;
 	buf_delete(&name->buf, 0, buf_len(&name->buf));
 	name->cursor = name->goal_col = name->top = name->left = 0;
@@ -248,7 +266,7 @@ static bool typed_path(App *app, char path[PATH_SIZE]) {
 	size_t folder_len = strlen(app->folder);
 	size_t len = buf_len(&app->name.buf);
 	if (len == 0 || len > 255 || folder_len + len >= PATH_SIZE) {
-		app->message = len ? "File name is too long" : "Type a file name first";
+		app->message = len ? "The name is too long" : "Type a name first";
 		return false;
 	}
 	memcpy(path, app->folder, folder_len);
@@ -264,12 +282,63 @@ static bool typed_path(App *app, char path[PATH_SIZE]) {
 	return true;
 }
 
+/* Updates a path to something that was renamed or is inside it. */
+static void follow_rename(char path[PATH_SIZE], const char *from, const char *to) {
+	size_t from_len = strlen(from);
+	char new_path[PATH_SIZE];
+	if (strncasecmp(path, from, from_len) != 0 || (path[from_len] && path[from_len] != '/'))
+		return;
+	if (snprintf(new_path, sizeof new_path, "%s%s", to, path + from_len) < PATH_SIZE)
+		strcpy(path, new_path);
+}
+
+static const char *rename_target(App *app, const char *to) {
+	char from[PATH_SIZE];
+	if (snprintf(from, sizeof from, "%s%s", app->folder, app->target) >= PATH_SIZE)
+		return "The path is too long";
+	if (strcmp(from, to) == 0)
+		return NULL;
+	/* Only the drive can tell whether capital letters alone may change. */
+	struct stat st;
+	if (strcasecmp(from, to) != 0 && stat(to, &st) == 0)
+		return "That name is already taken";
+
+	bool own_file = file_is_same(app);
+	const char *error = item_rename(from, to);
+	if (error)
+		return error;
+	for (int i = 0; i < app->history_count; i++)
+		follow_rename(app->history[i], from, to);
+	if (own_file) {
+		follow_rename(app->path, from, to);
+		note_file(app);
+	}
+	return NULL;
+}
+
+static const char *create(Naming what, const char *path) {
+	struct stat st;
+	if (stat(path, &st) == 0)
+		return "That name is already taken";
+	return what == NAME_NEW_FOLDER ? folder_create(path) : file_create(path);
+}
+
 static void finish_name(App *app, bool replace) {
 	char path[PATH_SIZE];
 	struct stat st;
 	if (!typed_path(app, path))
 		return;
 	storage_refresh(path);
+	if (app->naming != NAME_SAVE) {
+		const char *error = app->naming == NAME_RENAME ? rename_target(app, path) : create(app->naming, path);
+		if (error) {
+			app->message = error;
+			return;
+		}
+		browse(app, app->task);
+		select_name(app, path_name(path));
+		return;
+	}
 	if (stat(path, &st) == 0) {
 		if (S_ISDIR(st.st_mode)) {
 			app->message = "A folder already has that name";
@@ -300,7 +369,7 @@ static void choose_in_browser(App *app) {
 	}
 
 	if (app->task == TASK_SAVE && app->list.selected == 0) {
-		ask_name(app, app->path[0] ? path_name(app->path) : ".txt");
+		ask_name(app, NAME_SAVE, app->path[0] ? path_name(app->path) : ".txt");
 		return;
 	}
 	char path[PATH_SIZE];
@@ -309,7 +378,7 @@ static void choose_in_browser(App *app) {
 	} else if (item->is_dir) {
 		visit(app, path);
 	} else if (app->task == TASK_SAVE) {
-		ask_name(app, item->name);
+		ask_name(app, NAME_SAVE, item->name);
 	} else {
 		open_file(app, path);
 	}
@@ -332,9 +401,22 @@ static void go_up(App *app) {
 	visit(app, parent);
 }
 
+/* Returns to the browser without doing anything. */
+static void leave_actions(App *app) {
+	app->screen = SCREEN_BROWSE;
+	show_folder(app);
+	select_name(app, app->target);
+}
+
 static void choose(App *app) {
 	if (app->screen == SCREEN_BROWSE) {
 		choose_in_browser(app);
+	} else if (app->screen == SCREEN_ACTIONS) {
+		switch (app->list.selected) {
+		case ACTION_NEW_FILE: ask_name(app, NAME_NEW_FILE, ".txt"); break;
+		case ACTION_NEW_FOLDER: ask_name(app, NAME_NEW_FOLDER, ""); break;
+		case ACTION_RENAME: ask_name(app, NAME_RENAME, app->target); break;
+		}
 	} else if (app->screen == SCREEN_CONFIRM) {
 		bool yes = app->list.selected == 1;
 		if (app->task == TASK_SAVE) {
@@ -392,11 +474,15 @@ static void update_list(App *app, unsigned down, const Input *in) {
 		move_in_history(app, -1);
 	} else if (browsing && down & BUTTON_R) {
 		move_in_history(app, 1);
+	} else if (browsing && down & BUTTON_X) {
+		show_actions(app);
 	} else if (down & BUTTON_A) {
 		choose(app);
 	} else if (down & BUTTON_B) {
 		if (browsing)
 			go_up(app);
+		else if (app->screen == SCREEN_ACTIONS)
+			leave_actions(app);
 		else if (app->screen == SCREEN_CONFIRM && app->task == TASK_SAVE)
 			app->screen = SCREEN_NAME;
 		else
@@ -419,8 +505,10 @@ static void press_key(App *app, Editor *ed, Fire fire) {
 	kb_press(&app->keyboard);
 	if (key.type == KEY_DELETE)
 		ed_delete(ed);
-	else if (key.type == KEY_MENU && app->screen == SCREEN_NAME)
+	else if (key.type == KEY_MENU && app->screen == SCREEN_NAME && app->naming == NAME_SAVE)
 		browse(app, TASK_SAVE);
+	else if (key.type == KEY_MENU && app->screen == SCREEN_NAME)
+		leave_actions(app);
 	else if (key.type == KEY_MENU)
 		show_menu(app);
 	else if (key.ch)

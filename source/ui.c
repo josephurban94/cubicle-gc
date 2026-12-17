@@ -109,13 +109,16 @@ static void draw_text_screen(const View *v, App *app, bool cursor_on) {
 	int rows = (help_y - page_y) / v->font->h;
 	char title[PATH_SIZE + 16], position[48] = "";
 
-	if (naming) {
-		snprintf(title, sizeof title, "Save in %s", app->folder);
+	if (naming && app->naming == NAME_RENAME) {
+		snprintf(title, sizeof title, "Rename %s", app->target);
+	} else if (naming) {
+		snprintf(title, sizeof title, "%s in %s", app->naming == NAME_NEW_FILE ? "New file"
+		         : app->naming == NAME_NEW_FOLDER ? "New folder" : "Save", app->folder);
 	} else {
 		snprintf(title, sizeof title, "%s%s", app->path[0] ? path_name(app->path) : "Untitled", app->doc.modified ? " *" : "");
 		snprintf(position, sizeof position, "%u:%u", (unsigned)ed_line(ed) + 1, (unsigned)ed_column(ed) + 1);
 	}
-	const char *help = naming ? "Type a file name, then press Start   Menu: go back"
+	const char *help = naming ? "Type a name, then press Start   Menu: go back"
 	                          : "B Back  X Space  Y Shift  Z Symbols  C-stick Move";
 
 	ed_scroll(ed, rows, v->w / v->font->w);
@@ -133,12 +136,13 @@ static void draw_list_screen(const View *v, const App *app) {
 	int help_y = v->y + v->h - BAR_H;
 	int rows = (help_y - page_y) / BAR_H;
 	int cols = v->w / font->w - 2;
-	char title[PATH_SIZE + 16];
+	char title[2 * PATH_SIZE];
 
 	switch (app->screen) {
 	case SCREEN_BROWSE:
 		snprintf(title, sizeof title, "%s %s", app->task == TASK_SAVE ? "Save in" : "Open", app->folder);
 		break;
+	case SCREEN_ACTIONS: snprintf(title, sizeof title, "%s%s", app->folder, app->target); break;
 	case SCREEN_CONFIRM:
 		strcpy(title, app->task == TASK_SAVE ? "That file already exists"
 		            : app->task == TASK_RESAVE ? "The file on the drive is missing or different"
@@ -149,7 +153,7 @@ static void draw_list_screen(const View *v, const App *app) {
 	}
 
 	const char *help = app->screen != SCREEN_BROWSE ? "A Choose  B Back"
-	                 : app->folder[0] ? "A Choose  B Up  L Back  R Forward  Y Refresh"
+	                 : app->folder[0] ? "A Choose  B Up  L Back  R Forward  Y Refresh  X Actions"
 	                                  : "A Choose  B Close  L Back  R Forward  Y Refresh";
 
 	/* Keep the selection in the middle until the list reaches an end. */

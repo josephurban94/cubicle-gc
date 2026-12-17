@@ -1,4 +1,4 @@
-/* Loading and saving text files. */
+/* Loading and saving text files, and changing what is in a folder. */
 #ifndef CUBICLE_FILE_H
 #define CUBICLE_FILE_H
 
@@ -6,7 +6,7 @@
 
 #define FILE_MAX_SIZE (4 * 1024 * 1024)
 
-/* Both return NULL on success, or a short message for the user. */
+/* These return NULL on success, or a short message for the user. */
 
 /* Fills an uninitialized buffer. Windows line endings are converted, and crlf
    tells file_save() to put them back. */
@@ -14,5 +14,10 @@ const char *file_load(const char *path, Buffer *b, bool *crlf);
 
 /* The old file is only removed once the new one is completely written. */
 const char *file_save(const char *path, const Buffer *b, bool crlf);
+
+/* The caller must check that nothing has the new name yet. */
+const char *file_create(const char *path);
+const char *folder_create(const char *path);
+const char *item_rename(const char *from, const char *to); /* file or folder */
 
 #endif

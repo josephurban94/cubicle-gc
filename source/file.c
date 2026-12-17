@@ -1,5 +1,6 @@
 #include "file.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -83,4 +84,21 @@ const char *file_save(const char *path, const Buffer *b, bool crlf) {
 	if (rename(temporary, path) != 0)
 		return "Saved, but with ~ added to the name";
 	return NULL;
+}
+
+static const char *explain(const char *error) {
+	return errno == ENOSYS ? "This drive cannot do that" : error;
+}
+
+const char *file_create(const char *path) {
+	FILE *f = fopen(path, "wb");
+	return f && fclose(f) == 0 ? NULL : "Could not create the file";
+}
+
+const char *folder_create(const char *path) {
+	return mkdir(path, 0777) == 0 ? NULL : explain("Could not create the folder");
+}
+
+const char *item_rename(const char *from, const char *to) {
+	return rename(from, to) == 0 ? NULL : explain("Could not rename it");
 }
