@@ -60,11 +60,56 @@ static void disconnect(int place) {
 	}
 }
 
+/* The library's own functions, and the same with safer writing. */
+static const DvmDiscIface *drive_functions, *cache_functions;
+static DvmDiscIface safe_drive, safe_cache;
+
+/* After a failed write, refuses more until the drive is reconnected. What could
+   not be written may belong to a card that has since been swapped. */
+static bool write_drive(DvmDisc *drive, const void *data, sec_t sector, sec_t count, bool partial) {
+	if (!(drive->features & FEATURE_MEDIUM_CANWRITE))
+		return false;
+	if (drive_functions->write_sectors(drive, data, sector, count, partial))
+		return true;
+	drive->features &= ~FEATURE_MEDIUM_CANWRITE;
+	return false;
+}
+
+/* The cache would write its newest changes first, so if the power went out, a file
+   being renamed could lose its old name before it had the new one. Writing
+   everything at once keeps the order, and the cache still speeds up reading. */
+static bool write_cache(DvmDisc *cache, const void *data, sec_t sector, sec_t count, bool partial) {
+	return cache_functions->write_sectors(cache, data, sector, count, partial) && cache_functions->flush(cache);
+}
+
+static bool connect_interface(const char *name, DISC_INTERFACE *interface) {
+	DvmDisc *drive = dvmDiscCreate(interface);
+	if (!drive)
+		return false;
+	drive_functions = drive->vt;
+	safe_drive = *drive_functions;
+	safe_drive.write_sectors = write_drive;
+	drive->vt = &safe_drive;
+
+	/* This returns the drive itself if there is not enough memory. */
+	DvmDisc *cache = dvmDiscCacheCreate(drive, CACHE_PAGES, SECTORS_PER_PAGE);
+	if (cache != drive) {
+		cache_functions = cache->vt;
+		safe_cache = *cache_functions;
+		safe_cache.write_sectors = write_cache;
+		cache->vt = &safe_cache;
+	}
+	if (dvmProbeMountDisc(name, cache))
+		return true;
+	cache->vt->destroy(cache);
+	return false;
+}
+
 static void connect(int place) {
 	char name[16];
 	drive_name(place, name);
 	for (int i = 0; i < 2 && interfaces[place][i]; i++)
-		if (dvmProbeMountDiscIface(name, interfaces[place][i], CACHE_PAGES, SECTORS_PER_PAGE))
+		if (connect_interface(name, interfaces[place][i]))
 			return;
 }
 
