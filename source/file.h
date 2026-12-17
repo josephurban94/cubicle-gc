@@ -18,7 +18,8 @@ bool temporary_name(const char *path, char name[FILE_PATH_SIZE]);
    tells file_save() to put them back. */
 const char *file_load(const char *path, Buffer *b, bool *crlf);
 
-/* The old file is only removed once the new one is completely written. */
+/* The old file is only removed once the new one has been read back from the drive
+   and is right. This reconnects the drive. */
 const char *file_save(const char *path, const Buffer *b, bool crlf);
 
 /* The caller must check that nothing has the new name yet. */

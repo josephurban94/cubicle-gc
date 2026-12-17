@@ -448,6 +448,19 @@ static void test_files(void) {
 	snprintf(saved, sizeof saved, "%smixed.txt~", card);
 	CHECK(remove(saved) == 0);
 
+	/* If the new file was not written correctly, the old one is kept. */
+	write_file("mixed.txt", "old");
+	snprintf(saved, sizeof saved, "%smixed.txt", card);
+	CHECK(buf_init(&b, 16) && buf_insert(&b, 0, "a\n\xc3\xa9", 4));
+	for (int crlf = 0; crlf < 2; crlf++) {
+		damage_next = "mixed.txt~";
+		const char *error = file_save(saved, &b, crlf);
+		CHECK(!damage_next && error && strstr(error, "did not match"));
+		CHECK(file_is("mixed.txt", "old") && !file_is("mixed.txt~", "a\n\xc3\xa9"));
+	}
+	CHECK(file_save(saved, &b, true) == NULL && file_is("mixed.txt", "a\r\n\xc3\xa9"));
+	buf_free(&b);
+
 	/* Mixed line endings are left exactly as they were. */
 	bool crlf;
 	char path[128];

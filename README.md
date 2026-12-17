@@ -29,6 +29,9 @@ flash appear as two drives, and the list shows its firmware version. The
 internal flash cannot create or rename folders, or copy files over 1 MB within
 itself.
 
+When you save, the new file is read back from the drive and checked before the
+old one is removed.
+
 Copies are read back from the drive and compared with the original (SHA-256)
 before they get their final name. A copy that does not match is deleted. When you
 cut and paste to another drive, the originals are deleted only after everything

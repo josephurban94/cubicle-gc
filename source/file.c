@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include "list.h"
+#include "storage.h"
 
 /* Converts CRLF to LF if every line uses it; otherwise changes nothing. */
 static bool convert_crlf(Buffer *b) {
@@ -58,16 +59,33 @@ const char *file_load(const char *path, Buffer *b, bool *crlf) {
 	return NULL;
 }
 
+/* Only one thread uses files. Locking them for every character is very slow. */
 static bool write_text(FILE *f, const Buffer *b, bool crlf) {
 	size_t len = buf_len(b);
 	for (size_t i = 0; i < len; i++) {
 		char c = buf_at(b, i);
-		if (crlf && c == '\n' && putc('\r', f) == EOF)
+		if (crlf && c == '\n' && putc_unlocked('\r', f) == EOF)
 			return false;
-		if (putc(c, f) == EOF)
+		if (putc_unlocked(c, f) == EOF)
 			return false;
 	}
 	return true;
+}
+
+/* True if the file contains exactly what write_text() should have written. */
+static bool text_matches(const char *path, const Buffer *b, bool crlf) {
+	FILE *f = fopen(path, "rb");
+	if (!f)
+		return false;
+	bool same = true;
+	size_t len = buf_len(b);
+	for (size_t i = 0; same && i < len; i++) {
+		unsigned char c = buf_at(b, i);
+		same = (!crlf || c != '\n' || getc_unlocked(f) == '\r') && getc_unlocked(f) == c;
+	}
+	same = same && getc_unlocked(f) == EOF && !ferror(f);
+	fclose(f);
+	return same;
 }
 
 bool temporary_name(const char *path, char name[FILE_PATH_SIZE]) {
@@ -93,10 +111,15 @@ const char *file_save(const char *path, const Buffer *b, bool crlf) {
 	ok = fflush(f) == 0 && ok;
 	ok = fsync(fileno(f)) == 0 && ok;
 	ok = fclose(f) == 0 && ok;
-	if (!ok) {
-		remove(temporary);
-		return "Could not write: is the card full?";
+	const char *error = ok ? NULL : "Could not write: is the card full?";
+	if (ok) {
+		/* Forget what was written, so that checking uses the drive. */
+		storage_refresh(path);
+		if (!text_matches(temporary, b, crlf))
+			error = "Could not save: the file did not match when read back";
 	}
+	if (error)
+		return remove(temporary) == 0 ? error : "Not saved. A bad copy ending in ~ may remain";
 
 	/* FAT cannot rename over an existing file. */
 	remove(path);
