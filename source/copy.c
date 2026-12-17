@@ -50,7 +50,7 @@ static bool advance(Job *j, uint64_t bytes) {
 		return true;
 	j->percent = percent;
 	j->reported = j->done;
-	return j->progress(j->context, j->checking, percent) || stop(j, "Stopped. Nothing was copied");
+	return j->progress(j->context, j->checking, percent) || stop(j, "Stopped. Unfinished copy removed");
 }
 
 /* Reads until the block is full or the file ends. Returns -1 on failure. */
@@ -205,7 +205,7 @@ static bool temporary_name(const char *to, char name[PATH_MAX_LEN]) {
 	return false;
 }
 
-static const char *run(Job *j, const char *to, bool is_dir) {
+static const char *run(Job *j, const char *to, bool is_dir, bool replace) {
 	j->percent = -1;
 	if (!advance(j, 0))
 		return j->error;
@@ -235,8 +235,14 @@ static const char *run(Job *j, const char *to, bool is_dir) {
 		j->checking = true;
 		ok = walk(j, is_dir, check);
 	}
-	if (ok && rename(temporary, to) != 0)
+	if (ok && replace) {
+		if (remove(to) != 0)
+			ok = stop(j, "Could not replace the file");
+		else if (rename(temporary, to) != 0)
+			return "Copied, but with ~ added to the name"; /* now the only one */
+	} else if (ok && rename(temporary, to) != 0) {
 		ok = stop(j, "Could not name the copy");
+	}
 	if (ok)
 		return NULL;
 
@@ -246,9 +252,13 @@ static const char *run(Job *j, const char *to, bool is_dir) {
 	return j->error;
 }
 
-const char *copy_item(const char *from, const char *to, bool is_dir, CopyProgress progress, void *context) {
-	size_t len = strlen(from);
-	if (is_dir && strncasecmp(from, to, len) == 0 && to[len] == '/')
+bool path_is_inside(const char *path, const char *folder) {
+	size_t len = strlen(folder);
+	return strncasecmp(path, folder, len) == 0 && path[len] == '/';
+}
+
+const char *copy_item(const char *from, const char *to, bool is_dir, bool replace, CopyProgress progress, void *context) {
+	if (is_dir && path_is_inside(to, from))
 		return "A folder cannot be copied into itself";
 
 	Job *j = calloc(1, sizeof *j);
@@ -261,11 +271,11 @@ const char *copy_item(const char *from, const char *to, bool is_dir, CopyProgres
 	const char *error;
 	if (!j->block) {
 		error = "Not enough memory";
-	} else if (len >= sizeof j->from || !temporary_name(to, j->to)) {
+	} else if (strlen(from) >= sizeof j->from || !temporary_name(to, j->to)) {
 		error = "The path is too long";
 	} else {
 		strcpy(j->from, from);
-		error = run(j, to, is_dir);
+		error = run(j, to, is_dir, replace);
 	}
 	free(j->block);
 	free(j);

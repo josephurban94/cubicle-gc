@@ -112,9 +112,11 @@ static void draw_text_screen(const View *v, App *app, bool cursor_on) {
 	if (naming && app->naming == NAME_RENAME) {
 		snprintf(title, sizeof title, "Rename %s", app->target);
 	} else if (naming) {
+		char folder[PATH_SIZE];
+		name_folder(app, folder);
 		snprintf(title, sizeof title, "%s in %s", app->naming == NAME_NEW_FILE ? "New file"
 		         : app->naming == NAME_NEW_FOLDER ? "New folder"
-		         : app->naming == NAME_PASTE ? "Paste" : "Save", app->folder);
+		         : app->naming == NAME_PASTE ? "Paste" : "Save", folder);
 	} else {
 		snprintf(title, sizeof title, "%s%s", app->path[0] ? path_name(app->path) : "Untitled", app->doc.modified ? " *" : "");
 		snprintf(position, sizeof position, "%u:%u", (unsigned)ed_line(ed) + 1, (unsigned)ed_column(ed) + 1);
@@ -144,6 +146,10 @@ static void draw_list_screen(const View *v, const App *app) {
 		snprintf(title, sizeof title, "%s %s", app->task == TASK_SAVE ? "Save in" : "Open", app->folder);
 		break;
 	case SCREEN_ACTIONS: snprintf(title, sizeof title, "%s%s", app->folder, app->target); break;
+	case SCREEN_TAKEN:
+		snprintf(title, sizeof title, "%s%s already exists", path_name(app->paste_to),
+		         app->paste_items.count ? app->paste_items.items[app->paste_items.count - 1].name : "");
+		break;
 	case SCREEN_DELETE:
 		snprintf(title, sizeof title, S_ISDIR(app->target_stat.st_mode) ? "Delete %s and everything in it?" : "Delete %s?", app->target);
 		break;
@@ -156,7 +162,8 @@ static void draw_list_screen(const View *v, const App *app) {
 		strcpy(title, "Cubicle");
 	}
 
-	const char *help = app->screen != SCREEN_BROWSE ? "A Choose  B Back"
+	const char *help = app->screen == SCREEN_TAKEN ? "A Choose  B Stop pasting"
+	                 : app->screen != SCREEN_BROWSE ? "A Choose  B Back"
 	                 : app->folder[0] ? "A Choose  B Up  L Back  R Forward  Y Refresh  X Actions"
 	                                  : "A Choose  B Close  L Back  R Forward  Y Refresh";
 

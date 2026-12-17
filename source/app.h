@@ -20,6 +20,7 @@ typedef enum {
 	SCREEN_CONFIRM,
 	SCREEN_ACTIONS, /* what to do in the folder being browsed */
 	SCREEN_DELETE,  /* asking whether to */
+	SCREEN_TAKEN,   /* asking what to do because a name is taken while pasting */
 } Screen;
 
 /* What browsing or confirming will lead to. */
@@ -35,6 +36,8 @@ typedef enum {
 typedef enum { NAME_SAVE, NAME_NEW_FILE, NAME_NEW_FOLDER, NAME_RENAME, NAME_PASTE } Naming;
 
 typedef enum { ACTION_NEW_FILE, ACTION_NEW_FOLDER, ACTION_PASTE, ACTION_COPY, ACTION_RENAME, ACTION_DELETE, ACTION_COUNT } Action;
+
+typedef enum { CHOICE_ASK, CHOICE_SKIP, CHOICE_RENAME, CHOICE_REPLACE, CHOICE_MERGE, CHOICE_SKIP_ALL, CHOICE_REPLACE_ALL, CHOICE_COUNT } Choice;
 
 typedef struct App App;
 struct App {
@@ -60,7 +63,16 @@ struct App {
 	const char *message;    /* shown until the next input; may be NULL */
 
 	char clipboard[PATH_SIZE]; /* what Paste will copy; may be empty */
-	char progress[48];
+	char progress[96];
+
+	/* Pasting. Paths in the list are relative to both folders or files, and the
+	   last one is next. Merging a folder replaces it with what is inside. */
+	char paste_from[PATH_SIZE], paste_to[PATH_SIZE];
+	List paste_items;
+	int pasted, skipped;
+	Choice choices[CHOICE_COUNT]; /* what each item in the list of choices does */
+	Choice paste_all;             /* for every taken name, or CHOICE_ASK */
+	struct stat taken_stat;       /* what has the name being asked about */
 
 	/* If set, shows the screen at once and tells whether B is held. Called during
 	   work that takes a while. */
@@ -77,6 +89,9 @@ bool app_init(App *app);
 void app_free(App *app);
 /* Call once per frame. Returns true if any input was active. */
 bool app_update(App *app, const Input *in);
+
+/* The folder that the name being typed is for. */
+void name_folder(const App *app, char folder[PATH_SIZE]);
 
 /* The last part of a path. */
 const char *path_name(const char *path);

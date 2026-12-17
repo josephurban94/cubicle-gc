@@ -795,8 +795,11 @@ static bool was_checking;
 
 static bool copy_redraw(App *app) {
 	int percent = -1;
-	CHECK(app->message && sscanf(strchr(app->message, ' '), "%d", &percent) == 1);
-	CHECK(percent >= last_percent && percent <= 100);
+	const char *sign = app->message ? strchr(app->message, '%') : NULL;
+	CHECK(sign != NULL);
+	while (sign && sign[-1] >= '0' && sign[-1] <= '9')
+		sign--;
+	CHECK(sign && sscanf(sign, "%d", &percent) == 1 && percent >= 0 && percent <= 100);
 	last_percent = percent;
 	was_checking = strncmp(app->message, "Checking", 8) == 0;
 	return percent >= stop_at_percent;
@@ -810,7 +813,7 @@ static void copy_from(App *app, const char *name) {
 	last_percent = 0;
 }
 
-static void paste_item(App *app, const char *name) {
+static void paste_copied(App *app, const char *name) {
 	char label[160];
 	snprintf(label, sizeof label, "Paste %s", name);
 	press(app, BUTTON_X);
@@ -853,15 +856,17 @@ static void test_copy(void) {
 	copy_from(&app, "a.txt");
 	press(&app, BUTTON_B);
 	pick(&app, "to");
-	paste_item(&app, "a.txt");
+	paste_copied(&app, "a.txt");
 	CHECK(app.screen == SCREEN_BROWSE && selected_is(&app, "a.txt") && strcmp(app.message, "Copied and checked") == 0);
 	CHECK(file_is("to/a.txt", "alpha") && file_is("from/a.txt", "alpha") && app.list.count == 1);
 
 	/* The name is taken, so another is asked for until it is free. */
 	write_file("to/b.txt", "precious");
 	last_percent = 0;
-	paste_item(&app, "a.txt");
-	CHECK(app.screen == SCREEN_NAME && app.message && text_is(&app.name, "a.txt"));
+	paste_copied(&app, "a.txt");
+	CHECK(app.screen == SCREEN_TAKEN && app.list.count == 3 && app.list.selected == 0);
+	pick(&app, "Choose another name");
+	CHECK(text_is(&app.name, "a.txt"));
 	enter_name(&app, "b.txt");
 	CHECK(app.screen == SCREEN_NAME && app.message && file_is("to/b.txt", "precious"));
 	enter_name(&app, "c.txt");
@@ -872,7 +877,7 @@ static void test_copy(void) {
 	copy_from(&app, "from");
 	pick(&app, "to");
 	was_checking = false;
-	paste_item(&app, "from");
+	paste_copied(&app, "from");
 	CHECK(selected_is(&app, "from") && was_checking && last_percent == 100);
 	CHECK(file_is("to/from/a.txt", "alpha") && file_is("to/from/none.txt", "") && exists("to/from/sub/empty"));
 	snprintf(path, sizeof path, "%sto/from/sub/big.bin", card);
@@ -889,13 +894,13 @@ static void test_copy(void) {
 	int count = app.list.count;
 	damage_next = "to/from~/sub/big.bin";
 	last_percent = 0;
-	paste_item(&app, "from");
+	paste_copied(&app, "from");
 	CHECK(!damage_next && strcmp(app.message, "The copy did not match the original") == 0);
 	CHECK(app.list.count == count && !exists("to/from~") && !exists("to/from"));
 	for (int percent = 20; percent <= 80; percent += 60) {
 		stop_at_percent = percent;
 		last_percent = 0;
-		paste_item(&app, "from");
+		paste_copied(&app, "from");
 		CHECK(strncmp(app.message, "Stopped", 7) == 0 && was_checking == (percent == 80));
 		CHECK(app.screen == SCREEN_BROWSE && app.list.count == count && !exists("to/from~") && !exists("to/from"));
 	}
@@ -904,14 +909,14 @@ static void test_copy(void) {
 	/* A file that looks like a temporary one is not touched. */
 	write_file("to/from~", "mine");
 	last_percent = 0;
-	paste_item(&app, "from");
+	paste_copied(&app, "from");
 	CHECK(exists("to/from/a.txt") && file_is("to/from~", "mine"));
 
 	/* Not into itself, at any depth. */
 	press(&app, BUTTON_B);
 	pick(&app, "from");
 	pick(&app, "sub");
-	paste_item(&app, "from");
+	paste_copied(&app, "from");
 	CHECK(app.message && strstr(app.message, "itself") && !exists("from/sub/from"));
 
 	/* The clipboard follows a rename, and notices when its item has gone. */
@@ -925,13 +930,184 @@ static void test_copy(void) {
 	snprintf(path, sizeof path, "%smoved", slot);
 	CHECK(item_delete(path, true) == NULL);
 	press(&app, BUTTON_Y);
-	paste_item(&app, "moved");
+	paste_copied(&app, "moved");
 	CHECK(app.message && strcmp(app.message, "What you copied is no longer there") == 0);
 
 	snprintf(path, sizeof path, "%sto", slot);
 	CHECK(item_delete(path, true) == NULL);
 	free(big);
 	free(copied);
+	app_free(&app);
+}
+
+static void make_dir(const char *name) {
+	char path[160];
+	snprintf(path, sizeof path, "%s%s", card, name);
+	CHECK(mkdir(path, 0755) == 0);
+}
+
+/* Two folders that overlap: new/ is pasted over old/new/. */
+static void make_overlap(App *app) {
+	char path[160];
+	snprintf(path, sizeof path, "%sold", slot);
+	if (exists("old"))
+		CHECK(item_delete(path, true) == NULL);
+	make_dir("old");
+	make_dir("old/new");
+	make_dir("old/new/sub");
+	make_dir("old/new/clash");
+	write_file("old/new/1.txt", "old 1");
+	write_file("old/new/2.txt", "old 2");
+	write_file("old/new/sub/3.txt", "old 3");
+	write_file("old/new/mine.txt", "mine");
+	app->message = NULL;
+	for (int i = 0; i < 5 && app->folder[0]; i++)
+		press(app, BUTTON_B);
+	pick(app, "Test card");
+	copy_from(app, "new");
+	pick(app, "old");
+	paste_copied(app, "new");
+	CHECK(app->screen == SCREEN_TAKEN);
+}
+
+static void test_taken_names(void) {
+	App app;
+	app_init(&app);
+	app.redraw = copy_redraw;
+	stop_at_percent = 101;
+	make_dir("new");
+	make_dir("new/sub");
+	make_dir("new/extra");
+	write_file("new/1.txt", "new 1");
+	write_file("new/2.txt", "new 2");
+	write_file("new/sub/3.txt", "new 3");
+	write_file("new/sub/4.txt", "new 4");
+	write_file("new/extra/5.txt", "new 5");
+	write_file("new/clash", "a file here, a folder there");
+	press_menu_key(&app);
+	pick(&app, "Open");
+
+	/* Skip the whole folder, or stop: nothing changes. */
+	make_overlap(&app);
+	pick(&app, "Skip");
+	CHECK(app.screen == SCREEN_BROWSE && strcmp(app.message, "Nothing was copied") == 0 && !exists("old/new/extra"));
+	paste_copied(&app, "new");
+	press(&app, BUTTON_B);
+	CHECK(app.screen == SCREEN_BROWSE && strncmp(app.message, "Stopped", 7) == 0 && !exists("old/new/extra"));
+
+	/* Another name for the folder. Menu goes back to the question. */
+	paste_copied(&app, "new");
+	pick(&app, "Choose another name");
+	press_menu_key(&app);
+	CHECK(app.screen == SCREEN_TAKEN);
+	pick(&app, "Choose another name");
+	enter_name(&app, "new2");
+	CHECK(selected_is(&app, "new2") && file_is("old/new2/sub/4.txt", "new 4") && file_is("old/new/1.txt", "old 1"));
+
+	/* Merge, deciding one by one. What only the old folder has always stays. */
+	make_overlap(&app);
+	pick(&app, "Merge the folders");
+	CHECK(app.screen == SCREEN_TAKEN && file_is("old/new/extra/5.txt", "new 5") && file_is("old/new/sub/4.txt", "") == false);
+	CHECK(file_is("old/new/sub/3.txt", "old 3"));
+	pick(&app, "Overwrite");
+	CHECK(file_is("old/new/sub/3.txt", "new 3") && file_is("old/new/sub/4.txt", "new 4"));
+	CHECK(app.screen == SCREEN_TAKEN);
+	pick(&app, "Skip");
+	CHECK(file_is("old/new/1.txt", "old 1") && app.screen == SCREEN_TAKEN);
+	pick(&app, "Choose another name");
+	enter_name(&app, "2 again.txt"); /* goes beside 2.txt, not in the folder on screen */
+	CHECK(file_is("old/new/2.txt", "old 2") && file_is("old/new/2 again.txt", "new 2"));
+	/* A file cannot overwrite a folder. */
+	CHECK(app.screen == SCREEN_TAKEN);
+	for (int i = 0; i < app.list.count; i++)
+		CHECK(strcmp(app.list.items[i].name, "Overwrite") != 0 && strcmp(app.list.items[i].name, "Merge the folders") != 0);
+	pick(&app, "Skip");
+	CHECK(app.screen == SCREEN_BROWSE && selected_is(&app, "new") && strcmp(app.message, "Copied and checked. Skipped: 2") == 0);
+	CHECK(file_is("old/new/mine.txt", "mine"));
+
+	/* Merge, deciding for all. */
+	make_overlap(&app);
+	pick(&app, "Merge the folders");
+	pick(&app, "Skip all");
+	CHECK(app.screen == SCREEN_BROWSE && file_is("old/new/sub/3.txt", "old 3") && file_is("old/new/1.txt", "old 1"));
+	CHECK(file_is("old/new/sub/4.txt", "new 4"));
+	make_overlap(&app);
+	pick(&app, "Merge the folders");
+	pick(&app, "Overwrite all");
+	CHECK(app.screen == SCREEN_TAKEN); /* still asks about the file and folder */
+	pick(&app, "Skip");
+	CHECK(file_is("old/new/sub/3.txt", "new 3") && file_is("old/new/1.txt", "new 1") && file_is("old/new/2.txt", "new 2"));
+	CHECK(file_is("old/new/mine.txt", "mine") && app.screen == SCREEN_BROWSE);
+
+	/* A bad copy must never cost the file it was to overwrite. */
+	make_overlap(&app);
+	pick(&app, "Merge the folders");
+	damage_next = "old/new/sub/3.txt~";
+	pick(&app, "Overwrite");
+	CHECK(!damage_next && strstr(app.message, "did not match") && file_is("old/new/sub/3.txt", "old 3"));
+	CHECK(strncmp(app.message, "Copied 1, then: ", 16) == 0 && !exists("old/new/sub/3.txt~"));
+	CHECK(app.screen == SCREEN_BROWSE && app.paste_items.count == 0);
+
+	/* Nor may the same name on another card. */
+	make_overlap(&app);
+	pick(&app, "Skip");
+	char path[160];
+	snprintf(path, sizeof path, "%sold", other_card);
+	mkdir(path, 0755);
+	snprintf(path, sizeof path, "%sold/1.txt", other_card);
+	FILE *f = fopen(path, "wb");
+	fputs("from another card", f);
+	fclose(f);
+	write_file("old/1.txt", "old 1");
+	press(&app, BUTTON_B);
+	pick(&app, "new");
+	copy_from(&app, "1.txt");
+	press(&app, BUTTON_B);
+	pick(&app, "old");
+	paste_copied(&app, "1.txt");
+	CHECK(app.screen == SCREEN_TAKEN);
+	next_card = other_card;
+	pick(&app, "Overwrite");
+	f = fopen(path, "rb");
+	char text[32] = "";
+	CHECK(f && fgets(text, sizeof text, f) && strcmp(text, "from another card") == 0 && app.message);
+	fclose(f);
+	CHECK(remove(path) == 0);
+	snprintf(path, sizeof path, "%sold", other_card);
+	CHECK(remove(path) == 0);
+	next_card = card;
+	press(&app, BUTTON_Y);
+
+	/* Skip skips, even if the name is no longer taken. */
+	paste_copied(&app, "1.txt");
+	CHECK(app.screen == SCREEN_TAKEN);
+	snprintf(path, sizeof path, "%sold/1.txt", card);
+	CHECK(remove(path) == 0);
+	pick(&app, "Skip");
+	CHECK(app.screen == SCREEN_BROWSE && !exists("old/1.txt"));
+
+	/* Pasting something beside itself can only make a second one. */
+	for (int i = 0; i < 5 && app.folder[0]; i++)
+		press(&app, BUTTON_B);
+	pick(&app, "Test card");
+	copy_from(&app, "new");
+	paste_copied(&app, "new");
+	CHECK(app.screen == SCREEN_TAKEN && app.list.count == 2);
+	pick(&app, "Choose another name");
+	enter_name(&app, "copy");
+	CHECK(file_is("copy/sub/4.txt", "new 4") && file_is("new/sub/4.txt", "new 4"));
+
+	/* Merging into a folder of the same name inside itself would never end. */
+	make_dir("new/new");
+	pick(&app, "new");
+	paste_copied(&app, "new");
+	CHECK(app.screen == SCREEN_BROWSE && strstr(app.message, "itself"));
+
+	static const char *const made[] = { "new", "old", "copy" };
+	for (size_t i = 0; i < 3; i++) {
+		snprintf(path, sizeof path, "%s%s", slot, made[i]);
+		CHECK(item_delete(path, true) == NULL);
+	}
 	app_free(&app);
 }
 
@@ -1107,7 +1283,7 @@ static void test_screens(const char *save_to) {
 	static const int heights[] = { 480, 576 };
 	canvas_init_palette();
 
-	for (int i = 0; i < 28; i++) {
+	for (int i = 0; i < 32; i++) {
 		App app;
 		app_init(&app);
 		app.wide = i & 1;
@@ -1177,6 +1353,7 @@ int main(int argc, char **argv) {
 	test_delete();
 	test_sha256();
 	test_copy();
+	test_taken_names();
 	test_only_text_opens();
 	test_swapping_cards();
 	test_held_buttons_do_not_leak();

@@ -7,12 +7,16 @@
 /* Called often while copying. Returns false to stop. */
 typedef bool (*CopyProgress)(void *context, bool checking, int percent);
 
-/* Copies a file, or a folder and everything in it. The caller must check that
-   nothing has the new name yet, and refresh the drives.
+/* True if path is somewhere inside the folder. */
+bool path_is_inside(const char *path, const char *folder);
+
+/* Copies a file, or a folder and everything in it. The caller must refresh the
+   drives first, and check that nothing has the new name yet. With replace, a file
+   has that name, and it is deleted once the copy is known to be right.
 
    The copy has a temporary name until all of it has been read back from the
    drive and compared with the original. If anything goes wrong it is deleted,
    and a message for the user is returned. Returns NULL on success. */
-const char *copy_item(const char *from, const char *to, bool is_dir, CopyProgress progress, void *context);
+const char *copy_item(const char *from, const char *to, bool is_dir, bool replace, CopyProgress progress, void *context);
 
 #endif
