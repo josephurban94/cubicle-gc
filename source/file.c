@@ -70,9 +70,20 @@ static bool write_text(FILE *f, const Buffer *b, bool crlf) {
 	return true;
 }
 
+bool temporary_name(const char *path, char name[FILE_PATH_SIZE]) {
+	for (int i = 1; i < 100; i++) {
+		struct stat st;
+		if (snprintf(name, FILE_PATH_SIZE, i == 1 ? "%s~" : "%s~%d", path, i) >= FILE_PATH_SIZE)
+			return false;
+		if (stat(name, &st) != 0)
+			return true;
+	}
+	return false;
+}
+
 const char *file_save(const char *path, const Buffer *b, bool crlf) {
-	char temporary[1024];
-	if (snprintf(temporary, sizeof temporary, "%s~", path) >= (int)sizeof temporary)
+	char temporary[FILE_PATH_SIZE];
+	if (!temporary_name(path, temporary))
 		return "File name is too long";
 
 	FILE *f = fopen(temporary, "wb");
@@ -112,11 +123,11 @@ const char *item_rename(const char *from, const char *to) {
 }
 
 /* The path is extended while looking inside folders, then restored. */
-static bool delete_tree(char path[1024], bool is_dir) {
+static bool delete_tree(char path[FILE_PATH_SIZE], bool is_dir) {
 	if (!is_dir)
 		return remove(path) == 0;
 
-	size_t len = strlen(path), space = 1024 - len;
+	size_t len = strlen(path), space = FILE_PATH_SIZE - len;
 	if (space < 2)
 		return false;
 	strcpy(path + len, "/");
@@ -132,7 +143,7 @@ static bool delete_tree(char path[1024], bool is_dir) {
 }
 
 const char *item_delete(const char *path, bool is_dir) {
-	char buffer[1024];
+	char buffer[FILE_PATH_SIZE];
 	if (snprintf(buffer, sizeof buffer, "%s", path) >= (int)sizeof buffer)
 		return "The path is too long";
 	if (delete_tree(buffer, is_dir))

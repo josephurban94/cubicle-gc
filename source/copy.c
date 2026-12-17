@@ -18,17 +18,19 @@
 #include "storage.h"
 
 #define BLOCK_SIZE (1024 * 1024)
-#define PATH_MAX_LEN 1024
 
 typedef struct {
-	char from[PATH_MAX_LEN], to[PATH_MAX_LEN]; /* what is being worked on now */
+	char from[FILE_PATH_SIZE], to[FILE_PATH_SIZE]; /* what is being worked on now */
 	uint8_t *block;
 	uint64_t cluster; /* the smallest amount of space a file can take */
 	uint64_t space;   /* needed on the drive */
 	uint64_t done, total;
+	int passes;       /* how many times every byte is read or written */
 	uint64_t reported; /* done when progress was last shown */
 	int percent;
 	bool checking;
+	Sha256 contents;  /* of everything, when moving */
+	size_t root_len;
 	CopyProgress progress;
 	void *context;
 	const char *error;
@@ -39,10 +41,9 @@ static bool stop(Job *j, const char *error) {
 	return false;
 }
 
-/* Every byte counts four times: read, written, and read back on both sides. */
 static bool advance(Job *j, uint64_t bytes) {
 	j->done += bytes;
-	int percent = j->total ? j->done * 100 / (j->total * 4) : 0;
+	int percent = j->total ? j->done * 100 / (j->total * j->passes) : 0;
 	if (percent > 100) /* the original grew */
 		percent = 100;
 	/* Showing progress takes time, which matters if there are many small files. */
@@ -50,7 +51,7 @@ static bool advance(Job *j, uint64_t bytes) {
 		return true;
 	j->percent = percent;
 	j->reported = j->done;
-	return j->progress(j->context, j->checking, percent) || stop(j, "Stopped. Unfinished copy removed");
+	return j->progress(j->context, j->checking, percent) || stop(j, j->passes == 4 ? "Stopped. Unfinished copy removed" : "Stopped");
 }
 
 /* Reads until the block is full or the file ends. Returns -1 on failure. */
@@ -133,23 +134,35 @@ static bool copy(Job *j, bool is_dir) {
 	return ok && (flushed || stop(j, "Could not write: is the card full?"));
 }
 
-static bool hash_file(Job *j, const char *path, uint8_t hash[32]) {
-	Sha256 sha;
-	sha256_init(&sha);
+static bool hash_contents(Job *j, const char *path, Sha256 *sha) {
 	int file = open(path, O_RDONLY);
 	if (file < 0)
-		return stop(j, "Could not read it back to check the copy");
+		return stop(j, "Could not read it to check it");
 	ssize_t len;
 	bool ok = true;
 	while (ok && (len = read_block(file, j->block)) > 0) {
-		sha256_add(&sha, j->block, len);
+		sha256_add(sha, j->block, len);
 		ok = advance(j, len);
 	}
 	close(file);
-	if (ok && len < 0)
-		return stop(j, "Could not read it back to check the copy");
+	return ok && (len == 0 || stop(j, "Could not read it to check it"));
+}
+
+static bool hash_file(Job *j, const char *path, uint8_t hash[32]) {
+	Sha256 sha;
+	sha256_init(&sha);
+	if (!hash_contents(j, path, &sha))
+		return false;
 	sha256_finish(&sha, hash);
-	return ok;
+	return true;
+}
+
+/* Adds an item's name, kind and contents to the hash of everything. */
+static bool hash_item(Job *j, bool is_dir) {
+	const char *name = j->from + j->root_len;
+	sha256_add(&j->contents, (const uint8_t *)name, strlen(name) + 1);
+	sha256_add(&j->contents, (const uint8_t *)(is_dir ? "d" : "f"), 1);
+	return is_dir || hash_contents(j, j->from, &j->contents);
 }
 
 static bool check(Job *j, bool is_dir) {
@@ -193,26 +206,14 @@ static bool walk(Job *j, bool is_dir, bool (*action)(Job *, bool is_dir)) {
 	return ok;
 }
 
-/* A name ending in ~ may be someone's only copy, so never reuse one. */
-static bool temporary_name(const char *to, char name[PATH_MAX_LEN]) {
-	for (int i = 1; i < 100; i++) {
-		struct stat st;
-		if (snprintf(name, PATH_MAX_LEN, i == 1 ? "%s~" : "%s~%d", to, i) >= PATH_MAX_LEN)
-			return false;
-		if (stat(name, &st) != 0)
-			return true;
-	}
-	return false;
-}
-
-static const char *run(Job *j, const char *to, bool is_dir, bool replace) {
-	j->percent = -1;
+static const char *run_copy(Job *j, const char *to, bool is_dir, bool replace) {
+	j->passes = 4; /* read, written, and read back on both sides */
 	if (!advance(j, 0))
 		return j->error;
 
 	/* FlippyDrive does not tell how much space it has, so it can only be found
 	   to be full while writing. */
-	char folder[PATH_MAX_LEN];
+	char folder[FILE_PATH_SIZE];
 	snprintf(folder, sizeof folder, "%s", to);
 	char *slash = strrchr(folder, '/');
 	if (slash)
@@ -225,7 +226,7 @@ static const char *run(Job *j, const char *to, bool is_dir, bool replace) {
 	if (space_known && j->space / drive.f_frsize > drive.f_bavail)
 		return "There is not enough space on the drive";
 
-	char temporary[PATH_MAX_LEN];
+	char temporary[FILE_PATH_SIZE];
 	strcpy(temporary, j->to);
 	bool ok = walk(j, is_dir, copy);
 	if (ok) {
@@ -252,20 +253,58 @@ static const char *run(Job *j, const char *to, bool is_dir, bool replace) {
 	return j->error;
 }
 
+static bool hash_everything(Job *j, const char *path, bool is_dir, uint8_t hash[32]) {
+	strcpy(j->from, path);
+	j->root_len = strlen(path);
+	sha256_init(&j->contents);
+	if (!walk(j, is_dir, hash_item))
+		return false;
+	sha256_finish(&j->contents, hash);
+	return true;
+}
+
+static const char *run_move(Job *j, const char *from, const char *to, bool is_dir, bool replace, bool *moved) {
+	char old[FILE_PATH_SIZE];
+	strcpy(old, j->to); /* where a file being replaced waits */
+	j->passes = 2;
+	j->checking = true;
+	j->cluster = 1;
+	uint8_t before[32], after[32];
+	if (!advance(j, 0) || !walk(j, is_dir, measure) || !hash_everything(j, from, is_dir, before))
+		return j->error;
+
+	if (replace && rename(to, old) != 0)
+		return "Could not replace the file";
+	if (rename(from, to) != 0) {
+		const char *error = errno == ENOSYS ? "This drive cannot do that" : "Could not move it";
+		if (replace && rename(old, to) != 0)
+			return "Could not move it. The old file has ~ added";
+		return error;
+	}
+	*moved = true;
+
+	/* Forget what was read, so that checking uses the drive. */
+	storage_refresh(to);
+	if (!hash_everything(j, to, is_dir, after))
+		return "Moved, but it could not be checked";
+	if (memcmp(before, after, sizeof after) != 0)
+		return "Moved, but its contents have changed";
+	return replace && remove(old) != 0 ? "Moved. The old file has ~ added" : NULL;
+}
+
 bool path_is_inside(const char *path, const char *folder) {
 	size_t len = strlen(folder);
 	return strncasecmp(path, folder, len) == 0 && path[len] == '/';
 }
 
-const char *copy_item(const char *from, const char *to, bool is_dir, bool replace, CopyProgress progress, void *context) {
-	if (is_dir && path_is_inside(to, from))
-		return "A folder cannot be copied into itself";
-
+/* What copying and moving have in common. Moves if moved is not NULL. */
+static const char *start(const char *from, const char *to, bool is_dir, bool replace, CopyProgress progress, void *context, bool *moved) {
 	Job *j = calloc(1, sizeof *j);
 	if (!j)
 		return "Not enough memory";
 	j->progress = progress;
 	j->context = context;
+	j->percent = -1;
 	/* Aligned so that drives can fill it directly. */
 	j->block = aligned_alloc(32, BLOCK_SIZE);
 	const char *error;
@@ -275,9 +314,22 @@ const char *copy_item(const char *from, const char *to, bool is_dir, bool replac
 		error = "The path is too long";
 	} else {
 		strcpy(j->from, from);
-		error = run(j, to, is_dir, replace);
+		error = moved ? run_move(j, from, to, is_dir, replace, moved) : run_copy(j, to, is_dir, replace);
 	}
 	free(j->block);
 	free(j);
 	return error;
+}
+
+const char *copy_item(const char *from, const char *to, bool is_dir, bool replace, CopyProgress progress, void *context) {
+	if (is_dir && path_is_inside(to, from))
+		return "A folder cannot be copied into itself";
+	return start(from, to, is_dir, replace, progress, context, NULL);
+}
+
+const char *move_item(const char *from, const char *to, bool is_dir, bool replace, CopyProgress progress, void *context, bool *moved) {
+	*moved = false;
+	if (is_dir && path_is_inside(to, from))
+		return "A folder cannot be moved into itself";
+	return start(from, to, is_dir, replace, progress, context, moved);
 }

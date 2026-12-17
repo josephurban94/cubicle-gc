@@ -11,7 +11,7 @@ a standard controller.
 | C-stick | Move the cursor | Jump 10 items |
 | A | Press the key | Select |
 | B | Backspace | Back; in files, up a folder |
-| X | Space | In files: copy, paste, new file, new folder, rename, delete |
+| X | Space | In files: copy, cut, paste, new file, new folder, rename, delete |
 | Y | Shift; press twice for Shift Lock | Refresh |
 | Z | Symbols / letters | |
 | L / R | Start / end of line | Back / forward through visited folders |
@@ -30,7 +30,9 @@ internal flash cannot create or rename folders, or copy files over 1 MB within
 itself.
 
 Copies are read back from the drive and compared with the original (SHA-256)
-before they get their final name. A copy that does not match is deleted.
+before they get their final name. A copy that does not match is deleted. When you
+cut and paste to another drive, the originals are deleted only after everything
+has been copied and checked.
 
 After swapping a card or drive, press Y in the file list to read it again. If
 you save after swapping and the file there is not the one you opened, Cubicle

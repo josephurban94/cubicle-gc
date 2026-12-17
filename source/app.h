@@ -35,9 +35,16 @@ typedef enum {
 /* What the name being typed is for. */
 typedef enum { NAME_SAVE, NAME_NEW_FILE, NAME_NEW_FOLDER, NAME_RENAME, NAME_PASTE } Naming;
 
-typedef enum { ACTION_NEW_FILE, ACTION_NEW_FOLDER, ACTION_PASTE, ACTION_COPY, ACTION_RENAME, ACTION_DELETE, ACTION_COUNT } Action;
+typedef enum { ACTION_NEW_FILE, ACTION_NEW_FOLDER, ACTION_PASTE, ACTION_COPY, ACTION_CUT, ACTION_RENAME, ACTION_DELETE, ACTION_COUNT } Action;
 
 typedef enum { CHOICE_ASK, CHOICE_SKIP, CHOICE_RENAME, CHOICE_REPLACE, CHOICE_MERGE, CHOICE_SKIP_ALL, CHOICE_REPLACE_ALL, CHOICE_COUNT } Choice;
+
+/* Something that was copied, to be deleted at the end of a move. */
+typedef struct {
+	char *from, *to;
+	struct stat stat;
+	bool merged; /* a folder whose contents were pasted one by one */
+} Original;
 
 typedef struct App App;
 struct App {
@@ -62,14 +69,18 @@ struct App {
 	int history_count, history_pos;
 	const char *message;    /* shown until the next input; may be NULL */
 
-	char clipboard[PATH_SIZE]; /* what Paste will copy; may be empty */
+	char clipboard[PATH_SIZE]; /* what Paste will copy or move; may be empty */
+	bool clipboard_cut;
 	char progress[96];
 
 	/* Pasting. Paths in the list are relative to both folders or files, and the
 	   last one is next. Merging a folder replaces it with what is inside. */
 	char paste_from[PATH_SIZE], paste_to[PATH_SIZE];
 	List paste_items;
+	Original *originals; /* only used when moving */
+	int original_count;
 	int pasted, skipped;
+	bool cut, same_drive;
 	Choice choices[CHOICE_COUNT]; /* what each item in the list of choices does */
 	Choice paste_all;             /* for every taken name, or CHOICE_ASK */
 	struct stat taken_stat;       /* what has the name being asked about */

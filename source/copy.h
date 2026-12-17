@@ -1,4 +1,4 @@
-/* Copies files and folders, and proves that the copies are right. */
+/* Copies and moves files and folders, and proves that they arrived intact. */
 #ifndef CUBICLE_COPY_H
 #define CUBICLE_COPY_H
 
@@ -18,5 +18,10 @@ bool path_is_inside(const char *path, const char *folder);
    drive and compared with the original. If anything goes wrong it is deleted,
    and a message for the user is returned. Returns NULL on success. */
 const char *copy_item(const char *from, const char *to, bool is_dir, bool replace, CopyProgress progress, void *context);
+
+/* The same for moving within one drive, which only changes where the item is
+   listed. Its contents are read before and after to prove that they survived. If
+   moved is set to true, the item has moved even if there is a message. */
+const char *move_item(const char *from, const char *to, bool is_dir, bool replace, CopyProgress progress, void *context, bool *moved);
 
 #endif

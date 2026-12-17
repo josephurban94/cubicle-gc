@@ -255,14 +255,21 @@ static void test_stick(void) {
    which like the real thing goes unnoticed until the drive is refreshed. */
 static char temp[64], card[80], other_card[80], slot[80];
 static const char *next_card;
-const Place storage_places[] = { { slot, "Test card" }, { "/nonexistent/", "Empty slot" } };
+static char second_slot[80] = "/nonexistent/";
+const Place storage_places[] = { { slot, "Test card" }, { second_slot, "Second card" } };
 const int storage_place_count = 2;
 
-/* Damages this file as soon as it exists, as a bad card might. */
-static const char *damage_next;
+/* Damages this file as soon as it exists, as a bad card might. If damage_after
+   is set, waits until that file is gone. */
+static const char *damage_next, *damage_after;
 
 static void damage(void) {
 	char path[160];
+	if (damage_after) {
+		snprintf(path, sizeof path, "%s%s", card, damage_after);
+		if (access(path, F_OK) == 0)
+			return;
+	}
 	snprintf(path, sizeof path, "%s%s", card, damage_next);
 	FILE *f = fopen(path, "r+b");
 	if (!f)
@@ -271,7 +278,7 @@ static void damage(void) {
 	rewind(f);
 	fputc(c ^ 1, f);
 	fclose(f);
-	damage_next = NULL;
+	damage_next = damage_after = NULL;
 }
 
 void storage_refresh(const char *path) {
@@ -429,8 +436,19 @@ static void test_files(void) {
 	CHECK(app.doc.modified && app.message && strcmp(app.message, "Saved") != 0);
 	app_free(&app);
 
-	/* Mixed line endings are left exactly as they were. */
+	/* Saving does not touch a file that looks like a temporary one: it may be all
+	   that is left after something went wrong. */
 	Buffer b;
+	write_file("mixed.txt~", "rescued");
+	CHECK(buf_init(&b, 16) && buf_insert(&b, 0, "x", 1));
+	char saved[128];
+	snprintf(saved, sizeof saved, "%smixed.txt", card);
+	CHECK(file_save(saved, &b, false) == NULL && file_is("mixed.txt", "x") && file_is("mixed.txt~", "rescued"));
+	buf_free(&b);
+	snprintf(saved, sizeof saved, "%smixed.txt~", card);
+	CHECK(remove(saved) == 0);
+
+	/* Mixed line endings are left exactly as they were. */
 	bool crlf;
 	char path[128];
 	write_file("mixed.txt", "a\r\nb\n");
@@ -566,7 +584,7 @@ static void test_actions(void) {
 	/* Backing out, from the actions and from the name, changes nothing. */
 	select_item(&app, "todo.txt");
 	press(&app, BUTTON_X);
-	CHECK(app.screen == SCREEN_ACTIONS && app.list.count == 5);
+	CHECK(app.screen == SCREEN_ACTIONS && app.list.count == 6);
 	press(&app, BUTTON_B);
 	CHECK(app.screen == SCREEN_BROWSE && selected_is(&app, "todo.txt"));
 	press(&app, BUTTON_X);
@@ -795,6 +813,8 @@ static bool was_checking;
 
 static bool copy_redraw(App *app) {
 	int percent = -1;
+	if (app->message && strncmp(app->message, "Deleting", 8) == 0)
+		return false;
 	const char *sign = app->message ? strchr(app->message, '%') : NULL;
 	CHECK(sign != NULL);
 	while (sign && sign[-1] >= '0' && sign[-1] <= '9')
@@ -1111,6 +1131,233 @@ static void test_taken_names(void) {
 	app_free(&app);
 }
 
+/* The same for files on the second card. */
+static bool second_is(const char *name, const char *expected) {
+	char path[160], text[64] = "";
+	snprintf(path, sizeof path, "%s%s", second_slot, name);
+	FILE *f = fopen(path, "rb");
+	if (!f)
+		return !expected;
+	text[fread(text, 1, sizeof text - 1, f)] = '\0';
+	fclose(f);
+	return expected && strcmp(text, expected) == 0;
+}
+
+static void write_second(const char *name, const char *text) {
+	char path[160];
+	snprintf(path, sizeof path, "%s%s", second_slot, name);
+	if (!text) {
+		CHECK(mkdir(path, 0755) == 0);
+		return;
+	}
+	FILE *f = fopen(path, "wb");
+	fputs(text, f);
+	fclose(f);
+}
+
+static void go_to_drive(App *app, const char *label) {
+	for (int i = 0; i < 9 && app->folder[0]; i++)
+		press(app, BUTTON_B);
+	press(app, BUTTON_Y);
+	pick(app, label);
+}
+
+static void cut_from(App *app, const char *name) {
+	select_item(app, name);
+	press(app, BUTTON_X);
+	pick(app, "Cut");
+	CHECK(app->screen == SCREEN_BROWSE && app->clipboard[0]);
+}
+
+static void empty_drive(const char *drive, const char *const *names) {
+	for (; *names; names++) {
+		char path[160];
+		struct stat st;
+		snprintf(path, sizeof path, "%s%s", drive, *names);
+		if (stat(path, &st) == 0)
+			CHECK(item_delete(path, S_ISDIR(st.st_mode)) == NULL);
+	}
+}
+
+static void test_move_within_drive(void) {
+	App app;
+	app_init(&app);
+	app.redraw = copy_redraw;
+	stop_at_percent = 101;
+	make_dir("box");
+	make_dir("things");
+	make_dir("things/deep");
+	write_file("things/deep/1.txt", "one");
+	write_file("note.txt", "note");
+
+	/* The open document follows a moved file. */
+	press_menu_key(&app);
+	pick(&app, "Open");
+	pick(&app, "Test card");
+	pick(&app, "note.txt");
+	press_menu_key(&app);
+	pick(&app, "Open");
+	cut_from(&app, "note.txt");
+	CHECK(exists("note.txt"));
+	pick(&app, "box");
+	paste_copied(&app, "note.txt");
+	CHECK(strcmp(app.message, "Moved and checked") == 0 && selected_is(&app, "note.txt") && was_checking);
+	CHECK(file_is("box/note.txt", "note") && !exists("note.txt") && !app.clipboard[0]);
+	CHECK(strcmp(path_name(app.path), "note.txt") == 0 && strstr(app.path, "/box/"));
+
+	/* A folder, but not into itself. */
+	go_to_drive(&app, "Test card");
+	cut_from(&app, "things");
+	pick(&app, "things");
+	paste_copied(&app, "things");
+	CHECK(strstr(app.message, "itself") && file_is("things/deep/1.txt", "one") && app.clipboard[0]);
+	press(&app, BUTTON_B);
+	pick(&app, "box");
+	stop_at_percent = 1;
+	paste_copied(&app, "things");
+	CHECK(strcmp(app.message, "Stopped") == 0 && exists("things/deep/1.txt") && !exists("box/things"));
+	stop_at_percent = 101;
+	paste_copied(&app, "things");
+	CHECK(file_is("box/things/deep/1.txt", "one") && !exists("things"));
+
+	/* Overwriting. The old file waits until the new one is known to be right. */
+	write_file("note.txt", "newer");
+	go_to_drive(&app, "Test card");
+	cut_from(&app, "note.txt");
+	pick(&app, "box");
+	paste_copied(&app, "note.txt");
+	pick(&app, "Overwrite");
+	CHECK(file_is("box/note.txt", "newer") && !exists("note.txt") && !exists("box/note.txt~"));
+	write_file("note.txt", "newest");
+	go_to_drive(&app, "Test card");
+	cut_from(&app, "note.txt");
+	pick(&app, "box");
+	paste_copied(&app, "note.txt");
+	damage_next = "box/note.txt";
+	damage_after = "note.txt";
+	pick(&app, "Overwrite");
+	CHECK(!damage_next && strcmp(app.message, "Moved, but its contents have changed") == 0);
+	CHECK(!exists("note.txt") && exists("box/note.txt") && file_is("box/note.txt~", "newer"));
+
+	/* Merging. Skipped files stay behind, so their folder does too. */
+	static const char *const all[] = { "box", "things", "note.txt", "from", NULL };
+	empty_drive(card, all);
+	make_dir("box");
+	make_dir("box/from");
+	make_dir("from");
+	make_dir("from/sub");
+	write_file("box/from/a.txt", "old a");
+	write_file("from/a.txt", "new a");
+	write_file("from/b.txt", "new b");
+	write_file("from/sub/c.txt", "new c");
+	go_to_drive(&app, "Test card");
+	cut_from(&app, "from");
+	pick(&app, "box");
+	paste_copied(&app, "from");
+	pick(&app, "Merge the folders");
+	pick(&app, "Skip");
+	CHECK(file_is("box/from/a.txt", "old a") && file_is("from/a.txt", "new a") && !exists("from/b.txt") && !exists("from/sub"));
+	CHECK(file_is("box/from/b.txt", "new b") && file_is("box/from/sub/c.txt", "new c"));
+	CHECK(strcmp(app.message, "Moved and checked. Skipped: 1") == 0 && app.clipboard[0]);
+	paste_copied(&app, "from");
+	pick(&app, "Merge the folders");
+	pick(&app, "Overwrite");
+	CHECK(file_is("box/from/a.txt", "new a") && !exists("from") && !app.clipboard[0]);
+	empty_drive(card, all);
+	app_free(&app);
+}
+
+/* Fills the first card for a move onto the second, and cuts. */
+static void prepare_move(App *app) {
+	static const char *const here[] = { "from", NULL }, *const there[] = { "from", "from~", NULL };
+	empty_drive(card, here);
+	empty_drive(second_slot, there);
+	make_dir("from");
+	make_dir("from/sub");
+	write_file("from/a.txt", "new a");
+	write_file("from/b.txt", "new b");
+	write_file("from/sub/c.txt", "new c");
+	go_to_drive(app, "Test card");
+	cut_from(app, "from");
+}
+
+static bool originals_intact(void) {
+	return file_is("from/a.txt", "new a") && file_is("from/b.txt", "new b") && file_is("from/sub/c.txt", "new c");
+}
+
+static void test_move_between_drives(void) {
+	App app;
+	app_init(&app);
+	app.redraw = copy_redraw;
+	stop_at_percent = 101;
+	snprintf(second_slot, sizeof second_slot, "%s/second/", temp);
+	mkdir(second_slot, 0755);
+	press_menu_key(&app);
+	pick(&app, "Open");
+
+	prepare_move(&app);
+	go_to_drive(&app, "Second card");
+	paste_copied(&app, "from");
+	CHECK(strcmp(app.message, "Moved and checked") == 0 && !exists("from") && !app.clipboard[0]);
+	CHECK(second_is("from/a.txt", "new a") && second_is("from/sub/c.txt", "new c"));
+
+	/* Stopping, or a bad copy, leaves every original. */
+	prepare_move(&app);
+	go_to_drive(&app, "Second card");
+	for (int percent = 20; percent <= 80; percent += 60) {
+		stop_at_percent = percent;
+		paste_copied(&app, "from");
+		CHECK(strncmp(app.message, "Stopped", 7) == 0 && originals_intact() && second_is("from/a.txt", NULL) && app.clipboard[0]);
+	}
+	stop_at_percent = 101;
+
+	/* Even if other items in the same paste were fine: nothing is deleted until
+	   everything is done. */
+	write_second("from", NULL);
+	write_second("from/b.txt", "old b");
+	press(&app, BUTTON_Y);
+	paste_copied(&app, "from");
+	pick(&app, "Merge the folders");
+	CHECK(app.screen == SCREEN_TAKEN && second_is("from/sub/c.txt", "new c") && second_is("from/a.txt", "new a") && originals_intact());
+	press(&app, BUTTON_B);
+	CHECK(strcmp(app.message, "Copied 2, then: Stopped") == 0 && originals_intact());
+
+	/* Skipped files keep their original. */
+	prepare_move(&app);
+	write_second("from", NULL);
+	write_second("from/b.txt", "old b");
+	go_to_drive(&app, "Second card");
+	paste_copied(&app, "from");
+	pick(&app, "Merge the folders");
+	pick(&app, "Skip");
+	CHECK(second_is("from/b.txt", "old b") && file_is("from/b.txt", "new b") && !exists("from/a.txt") && !exists("from/sub"));
+
+	/* Originals that changed since they were copied are kept. */
+	prepare_move(&app);
+	write_second("from", NULL);
+	write_second("from/b.txt", "old b");
+	go_to_drive(&app, "Second card");
+	paste_copied(&app, "from");
+	pick(&app, "Merge the folders");
+	write_file("from/a.txt", "changed while asking");
+	pick(&app, "Overwrite");
+	CHECK(file_is("from/a.txt", "changed while asking") && second_is("from/a.txt", "new a") && strstr(app.message, "kept"));
+
+	/* Copy still leaves the original. */
+	prepare_move(&app);
+	copy_from(&app, "from");
+	go_to_drive(&app, "Second card");
+	paste_copied(&app, "from");
+	CHECK(strcmp(app.message, "Copied and checked") == 0 && originals_intact() && second_is("from/b.txt", "new b"));
+
+	static const char *const names[] = { "from", NULL };
+	empty_drive(card, names);
+	empty_drive(second_slot, names);
+	CHECK(remove(second_slot) == 0);
+	strcpy(second_slot, "/nonexistent/");
+	app_free(&app);
+}
+
 static void test_only_text_opens(void) {
 	App app;
 	app_init(&app);
@@ -1354,6 +1601,8 @@ int main(int argc, char **argv) {
 	test_sha256();
 	test_copy();
 	test_taken_names();
+	test_move_within_drive();
+	test_move_between_drives();
 	test_only_text_opens();
 	test_swapping_cards();
 	test_held_buttons_do_not_leak();
