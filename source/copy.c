@@ -90,7 +90,7 @@ static bool measure(Job *j, bool is_dir) {
 	if (file >= 0)
 		close(file);
 	if (!ok)
-		return stop(j, "Could not read the original");
+		return stop(j, file < 0 && errno == EFBIG ? "This drive cannot read files over 4 GB" : "Could not read the original");
 	j->total += st.st_size;
 	j->space += (st.st_size + j->cluster - 1) / j->cluster * j->cluster;
 	return true;

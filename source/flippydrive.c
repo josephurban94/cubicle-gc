@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <malloc.h>
 #include <ogc/machine/processor.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -115,6 +116,14 @@ static int file_open(struct _reent *r, void *data, const char *path, int flags, 
 		free(f->info);
 		return fail(r, result);
 	}
+	/* The drive takes 32-bit positions, so reading past 4 GB would return
+	   data from the start of the file. */
+	if (f->info->file.size > UINT32_MAX) {
+		flippy_close(f->info);
+		free(f->info);
+		r->_errno = EFBIG;
+		return -1;
+	}
 	f->open = true;
 	return 0;
 }
@@ -155,6 +164,10 @@ static ssize_t file_write(struct _reent *r, void *data, const char *text, size_t
 		return 0;
 	if (!f->open)
 		return fail(r, FLIPPY_RESULT_DISK_ERR);
+	if ((u64)f->pos + len > UINT32_MAX) {
+		r->_errno = EFBIG;
+		return -1;
+	}
 	f->changed = true;
 	if (flippy_pwrite(f->info, text, len, f->pos) != FLIPPY_RESULT_OK)
 		return fail(r, FLIPPY_RESULT_DISK_ERR);
