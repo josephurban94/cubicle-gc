@@ -139,8 +139,12 @@ const char *file_save(const char *path, const Buffer *b, bool crlf) {
 	if (error)
 		return remove(temporary) == 0 ? error : "Not saved. A bad copy ending in ~ may remain";
 
-	/* FAT cannot rename over an existing file. */
-	remove(path);
+	/* FAT cannot rename over an existing file. If the old one cannot be removed,
+	   for example because it is read-only, more saves would only add ~ files. */
+	struct stat st;
+	if (remove(path) != 0 && stat(path, &st) == 0)
+		return remove(temporary) == 0 ? "Could not replace the file. Use Save as"
+		                              : "Could not replace the file. Saved with ~ added";
 	if (rename(temporary, path) != 0)
 		return "Saved, but with ~ added to the name";
 	return NULL;

@@ -21,7 +21,7 @@ test: $(TEST_BUILD)/test_core
 
 $(TEST_BUILD)/test_core: $(TEST_SOURCES) $(wildcard source/*.h)
 	@mkdir -p $(@D)
-	$(HOST_CC) -std=gnu11 -g -Wall -Wextra -fsanitize=address,undefined -Wl,--wrap=stat $(TEST_SOURCES) -o $@
+	$(HOST_CC) -std=gnu11 -g -Wall -Wextra -fsanitize=address,undefined -Wl,--wrap=stat -Wl,--wrap=remove $(TEST_SOURCES) -o $@
 
 clean:
 	rm -rf $(BUILD) $(TEST_BUILD) $(TARGET).elf $(TARGET).dol

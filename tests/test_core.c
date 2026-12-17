@@ -295,6 +295,19 @@ int __wrap_stat(const char *path, struct stat *st) {
 	return __real_stat(path, st);
 }
 
+/* A file whose path ends in this cannot be removed, as if it were read-only. */
+static const char *undeletable;
+int __real_remove(const char *path);
+
+int __wrap_remove(const char *path) {
+	size_t len = strlen(path), end = undeletable ? strlen(undeletable) : 0;
+	if (end && len >= end && strcmp(path + len - end, undeletable) == 0) {
+		errno = EACCES;
+		return -1;
+	}
+	return __real_remove(path);
+}
+
 void storage_refresh(const char *path) {
 	if (damage_next)
 		damage();
@@ -1710,6 +1723,33 @@ static void test_size_limit(void) {
 	ed_free(&e);
 }
 
+/* Saving over a file that cannot be removed leaves nothing behind, every time. */
+static void test_read_only_file(void) {
+	App app;
+	app_init(&app);
+	write_file("locked.txt", "old");
+	press_menu_key(&app);
+	pick(&app, "Open");
+	pick(&app, "Test card");
+	pick(&app, "locked.txt");
+	type(&app.doc, "new ");
+	undeletable = "locked.txt";
+	for (int i = 0; i < 2; i++) {
+		press_menu_key(&app);
+		pick(&app, "Save");
+		CHECK(app.screen == SCREEN_EDIT && app.doc.modified && app.message && strstr(app.message, "Use Save as"));
+		CHECK(file_is("locked.txt", "old") && !exists("locked.txt~") && !exists("locked.txt~2"));
+	}
+	undeletable = NULL;
+	press_menu_key(&app);
+	pick(&app, "Save");
+	CHECK(!app.doc.modified && file_is("locked.txt", "new old"));
+	char path[128];
+	snprintf(path, sizeof path, "%slocked.txt", card);
+	CHECK(remove(path) == 0);
+	app_free(&app);
+}
+
 /* A name that could not be looked up may be taken, so nothing is written to it. */
 static void test_unreadable_names(void) {
 	App app;
@@ -1932,6 +1972,7 @@ int main(int argc, char **argv) {
 	test_only_text_opens();
 	test_swapping_cards();
 	test_unreadable_names();
+	test_read_only_file();
 	test_size_limit();
 	test_longest_names();
 	test_held_buttons_do_not_leak();
