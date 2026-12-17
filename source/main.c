@@ -2,6 +2,7 @@
 #include <stdlib.h>
 
 #include "app.h"
+#include "storage.h"
 #include "ui.h"
 #include "video.h"
 
@@ -63,5 +64,7 @@ int main(void) {
 			VIDEO_WaitVSync();
 		}
 	}
+	/* Returning goes back to the loader if it supports that, as Swiss does. */
+	storage_close();
 	return EXIT_SUCCESS;
 }

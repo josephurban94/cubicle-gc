@@ -1,9 +1,19 @@
 #include "storage.h"
 
 #include <fat.h>
+#include <gccore.h>
+#include <ogc/mmce.h>
+#include <string.h>
 
-/* The names libogc2 gives each port. SD adapters and USB Dolphin both appear
-   as ordinary drives. */
+/* The library prefers get_io_gcsda() and so on, but those remember the first
+   device they find, which would miss one swapped for a different kind. */
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#include <sdcard/gcsd.h>
+
+#define CACHE_PAGES 32
+#define SECTORS_PER_PAGE 8
+#define MAX_PARTITIONS 4
+
 const Place storage_places[] = {
 	{ "carda:/", "Slot A / Serial Port 1" },
 	{ "cardb:/", "Slot B" },
@@ -12,7 +22,56 @@ const Place storage_places[] = {
 };
 const int storage_place_count = sizeof storage_places / sizeof storage_places[0];
 
-void storage_mount(void) {
-	fatDeinit();
-	fatInitDefault();
+/* What may be connected at each place. Smart memory cards such as FlipperMCE
+   are tried before SD adapters, a group that includes USB Dolphin. */
+static DISC_INTERFACE *const interfaces[][2] = {
+	{ &__io_mmcea, &__io_gcsda },
+	{ &__io_mmceb, &__io_gcsdb },
+	{ &__io_mmce2, &__io_gcsd2 },
+	{ &__io_gcode, NULL },
+};
+
+/* The drive name without ":/". */
+static void drive_name(int place, char name[16]) {
+	size_t len = strcspn(storage_places[place].path, ":");
+	memcpy(name, storage_places[place].path, len);
+	name[len] = '\0';
+}
+
+static void disconnect(int place) {
+	char name[16];
+	drive_name(place, name);
+	size_t len = strlen(name);
+	fatUnmount(name);
+	/* Further partitions are called sd2, sd3 and so on. */
+	for (int i = 2; i <= MAX_PARTITIONS; i++) {
+		name[len] = '0' + i;
+		name[len + 1] = '\0';
+		fatUnmount(name);
+	}
+}
+
+static void connect(int place) {
+	char name[16];
+	drive_name(place, name);
+	for (int i = 0; i < 2 && interfaces[place][i]; i++)
+		if (dvmProbeMountDiscIface(name, interfaces[place][i], CACHE_PAGES, SECTORS_PER_PAGE))
+			return;
+}
+
+void storage_refresh(const char *path) {
+	dvmRegisterFsDriver(&g_vfatFsDriver);
+	dvmRegisterFsDriver(&g_exfatFsDriver);
+	for (int i = 0; i < storage_place_count; i++) {
+		const char *root = storage_places[i].path;
+		if (!path[0] || strncmp(path, root, strlen(root)) == 0) {
+			disconnect(i);
+			connect(i);
+		}
+	}
+}
+
+void storage_close(void) {
+	for (int i = 0; i < storage_place_count; i++)
+		disconnect(i);
 }

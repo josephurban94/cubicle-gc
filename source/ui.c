@@ -140,11 +140,15 @@ static void draw_list_screen(const View *v, const App *app) {
 		snprintf(title, sizeof title, "%s %s", app->task == TASK_SAVE ? "Save in" : "Open", app->folder);
 		break;
 	case SCREEN_CONFIRM:
-		strcpy(title, app->task == TASK_SAVE ? "That file already exists" : "The text has unsaved changes");
+		strcpy(title, app->task == TASK_SAVE ? "That file already exists"
+		            : app->task == TASK_RESAVE ? "The file on the drive is missing or different"
+		                                       : "The text has unsaved changes");
 		break;
 	default:
 		strcpy(title, "Cubicle");
 	}
+
+	const char *help = app->screen == SCREEN_BROWSE ? "A Choose  B Back  Y Refresh" : "A Choose  B Back";
 
 	/* Keep the selection in the middle until the list reaches an end. */
 	int top = list->selected - rows / 2;
@@ -168,7 +172,7 @@ static void draw_list_screen(const View *v, const App *app) {
 		if (item->is_dir && len < cols)
 			draw_text(v->canvas, v->x + (len + 1) * font->w, y, font, "/", 1, fg, bg);
 	}
-	draw_bar(v, help_y, app->message ? app->message : "A Choose  B Back", "");
+	draw_bar(v, help_y, app->message ? app->message : help, "");
 }
 
 void ui_draw(Canvas *c, App *app, bool cursor_on) {

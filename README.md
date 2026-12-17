@@ -12,7 +12,7 @@ a standard controller.
 | A | Press the key | Select |
 | B | Backspace | Back, or up a folder |
 | X | Space | |
-| Y | Shift; press twice for Shift Lock | |
+| Y | Shift; press twice for Shift Lock | Refresh |
 | Z | Symbols / letters | |
 | L / R | Start / end of line | Jump 10 items |
 | Start | New line | |
@@ -25,6 +25,10 @@ the on-screen keyboard. The console's Reset button exits without saving.
 Cubicle finds drives in Slot A, Slot B, Serial Port 1 and Serial Port 2, plus
 GC Loader. These include SD Gecko-style adapters, SD2SP2 and USB Dolphin. Cards
 can be FAT16, FAT32 or exFAT.
+
+After swapping a card or drive, press Y in the file list to read it again. If
+you save after swapping and the file there is not the one you opened, Cubicle
+asks before replacing it. Never remove a card while it is being written.
 
 Files can be up to 4 MB. Windows line endings are kept. Characters outside
 plain English text appear as boxes but are saved unchanged.

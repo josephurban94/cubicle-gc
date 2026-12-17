@@ -248,11 +248,23 @@ static void test_stick(void) {
 	CHECK(stick_direction(DIR_NONE, -90, 0) == DIR_LEFT);
 }
 
-/* A temporary folder stands in for the SD card. */
-static char card[64];
-const Place storage_places[] = { { card, "Test card" }, { "/nonexistent/", "Empty slot" } };
+/* A temporary folder stands in for the SD card. Setting next_card swaps it,
+   which like the real thing goes unnoticed until the drive is refreshed. */
+static char temp[64], card[80], other_card[80], slot[80];
+static const char *next_card;
+const Place storage_places[] = { { slot, "Test card" }, { "/nonexistent/", "Empty slot" } };
 const int storage_place_count = 2;
-void storage_mount(void) {}
+
+void storage_refresh(const char *path) {
+	if (!next_card || (path[0] && strncmp(path, slot, strlen(slot)) != 0))
+		return;
+	char link[80];
+	snprintf(link, sizeof link, "%.*s", (int)strlen(slot) - 1, slot);
+	remove(link);
+	if (next_card[0] && symlink(next_card, link) != 0)
+		failures++;
+	next_card = NULL;
+}
 
 static void write_file(const char *name, const char *text) {
 	char path[128];
@@ -275,7 +287,9 @@ static bool file_is(const char *name, const char *expected) {
 }
 
 static void press(App *app, unsigned buttons) {
-	app_update(app, &(Input){ .buttons = buttons });
+	/* People hold a button for several frames. */
+	for (int i = 0; i < 6; i++)
+		app_update(app, &(Input){ .buttons = buttons });
 	app_update(app, &(Input){ 0 });
 }
 
@@ -344,7 +358,7 @@ static void test_files(void) {
 	type(&app.doc, "hi\n");
 	press_menu_key(&app);
 	pick(&app, "Save");
-	CHECK(app.screen == SCREEN_BROWSE && strcmp(app.folder, card) == 0);
+	CHECK(app.screen == SCREEN_BROWSE && strcmp(app.folder, slot) == 0);
 	pick(&app, "games");
 	pick(&app, "[Save in this folder]");
 	CHECK(app.screen == SCREEN_NAME && text_is(&app.name, ".txt"));
@@ -361,7 +375,7 @@ static void test_files(void) {
 	press_menu_key(&app);
 	pick(&app, "Save as");
 	press(&app, BUTTON_B);
-	CHECK(strcmp(app.folder, card) == 0 && strcmp(app.list.items[app.list.selected].name, "games") == 0);
+	CHECK(strcmp(app.folder, slot) == 0 && strcmp(app.list.items[app.list.selected].name, "games") == 0);
 	pick(&app, "mixed.txt");
 	press(&app, BUTTON_START);
 	CHECK(app.screen == SCREEN_CONFIRM && file_is("mixed.txt", "a\r\nb\n"));
@@ -385,6 +399,8 @@ static void test_files(void) {
 	strcpy(app.path, "/nonexistent/x.txt");
 	press_menu_key(&app);
 	pick(&app, "Save");
+	CHECK(app.screen == SCREEN_CONFIRM && app.task == TASK_RESAVE);
+	pick(&app, "Save anyway");
 	CHECK(app.doc.modified && app.message && strcmp(app.message, "Saved") != 0);
 	app_free(&app);
 
@@ -397,6 +413,82 @@ static void test_files(void) {
 	CHECK(file_load(path, &b, &crlf) == NULL && !crlf);
 	CHECK(file_save(path, &b, crlf) == NULL && file_is("mixed.txt", "a\r\nb\n"));
 	buf_free(&b);
+}
+
+static void test_swapping_cards(void) {
+	App app;
+	app_init(&app);
+	char path[128];
+	write_file("same.txt", "first card");
+	write_file("first.txt", "1");
+	snprintf(path, sizeof path, "%ssame.txt", other_card);
+	FILE *f = fopen(path, "wb");
+	fputs("the other card", f);
+	fclose(f);
+
+	/* Y shows the new card and keeps the selection by name. */
+	press_menu_key(&app);
+	pick(&app, "Open");
+	pick(&app, "Test card");
+	app.list.selected = app.list.count - 1;
+	CHECK(strcmp(app.list.items[app.list.selected].name, "same.txt") == 0);
+	next_card = other_card;
+	press(&app, BUTTON_Y);
+	CHECK(app.list.count == 1 && strcmp(app.list.items[app.list.selected].name, "same.txt") == 0);
+
+	/* A removed card leads back to the devices, and Y finds a new one. */
+	next_card = "";
+	press(&app, BUTTON_Y);
+	CHECK(app.screen == SCREEN_BROWSE && !app.folder[0] && app.list.count == 0 && app.message);
+	press(&app, BUTTON_A);
+	next_card = card;
+	press(&app, BUTTON_Y);
+	CHECK(app.list.count == 1);
+
+	/* Choosing a file that went away with its card reports it. */
+	pick(&app, "Test card");
+	next_card = other_card;
+	pick(&app, "first.txt");
+	CHECK(app.screen == SCREEN_BROWSE && app.message && app.list.count == 1);
+
+	/* Saving must not silently replace a namesake on another card. */
+	next_card = card;
+	press(&app, BUTTON_Y);
+	pick(&app, "same.txt");
+	CHECK(text_is(&app.doc, "first card"));
+	ed_insert(&app.doc, '!');
+	next_card = other_card;
+	press_menu_key(&app);
+	pick(&app, "Save");
+	CHECK(app.screen == SCREEN_CONFIRM && app.task == TASK_RESAVE);
+	press(&app, BUTTON_B);
+	CHECK(app.screen == SCREEN_EDIT && app.doc.modified);
+	f = fopen(path, "rb");
+	char text[32] = "";
+	CHECK(f && fgets(text, sizeof text, f) && strcmp(text, "the other card") == 0);
+	fclose(f);
+
+	/* With the right card back, saving works without questions, repeatedly. */
+	next_card = card;
+	for (int i = 0; i < 2; i++) {
+		press_menu_key(&app);
+		pick(&app, "Save");
+		CHECK(app.screen == SCREEN_EDIT && !app.doc.modified);
+	}
+	CHECK(file_is("same.txt", "!first card"));
+
+	/* Save as under the same name also checks which card it is. */
+	press_menu_key(&app);
+	pick(&app, "Save as");
+	pick(&app, "same.txt");
+	next_card = other_card;
+	press(&app, BUTTON_START);
+	CHECK(app.screen == SCREEN_CONFIRM && app.task == TASK_SAVE);
+
+	next_card = card;
+	storage_refresh("");
+	CHECK(remove(path) == 0);
+	app_free(&app);
 }
 
 static void test_held_buttons_do_not_leak(void) {
@@ -513,10 +605,16 @@ static void test_screens(const char *save_to) {
 }
 
 int main(int argc, char **argv) {
-	strcpy(card, "/tmp/cubicle-test-XXXXXX");
-	if (!mkdtemp(card))
+	strcpy(temp, "/tmp/cubicle-test-XXXXXX");
+	if (!mkdtemp(temp))
 		return 1;
-	strcat(card, "/");
+	snprintf(card, sizeof card, "%s/a/", temp);
+	snprintf(other_card, sizeof other_card, "%s/b/", temp);
+	snprintf(slot, sizeof slot, "%s/slot/", temp);
+	mkdir(card, 0755);
+	mkdir(other_card, 0755);
+	next_card = card;
+	storage_refresh("");
 
 	test_buffer_matches_model();
 	test_editing();
@@ -529,15 +627,19 @@ int main(int argc, char **argv) {
 	test_repeat();
 	test_stick();
 	test_files();
+	test_swapping_cards();
 	test_held_buttons_do_not_leak();
 	test_deflicker();
 	test_screens(argc > 1 ? argv[1] : NULL);
 
-	static const char *const created[] = { "games/a.txt", "games", "notes.txt", "mixed.txt", "" };
-	for (int i = 0; i < 5; i++) {
+	/* Removing exactly these also proves no temporary files were left. */
+	static const char *const created[] = {
+		"a/games/a.txt", "a/games", "a/notes.txt", "a/mixed.txt", "a/same.txt", "a/first.txt", "a", "b", "slot", "",
+	};
+	for (size_t i = 0; i < sizeof created / sizeof created[0]; i++) {
 		char path[128];
-		snprintf(path, sizeof path, "%s%s", card, created[i]);
-		CHECK(remove(path) == 0); /* also proves no temporary files remain */
+		snprintf(path, sizeof path, "%s/%s", temp, created[i]);
+		CHECK(remove(path) == 0);
 	}
 
 	if (failures == 0)

@@ -1,5 +1,6 @@
 #include "app.h"
 
+#include <dirent.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -45,17 +46,18 @@ static void show_menu(App *app) {
 static void show_devices(App *app) {
 	app->folder[0] = '\0';
 	list_clear(&app->list);
-	storage_mount();
 	for (int i = 0; i < storage_place_count; i++) {
-		List contents = { 0 };
-		if (list_add_folder(&contents, storage_places[i].path))
+		DIR *dir = opendir(storage_places[i].path);
+		if (dir) {
+			closedir(dir);
 			list_add(&app->list, storage_places[i].label, true);
-		list_clear(&contents);
+		}
 	}
 	if (!app->list.count)
-		app->message = "No SD card or USB drive found";
+		app->message = "No drives found. Press Y to look again";
 }
 
+/* Falls back to the list of devices if the folder is gone. */
 static void show_folder(App *app) {
 	list_clear(&app->list);
 	if (app->folder[0]) {
@@ -67,9 +69,26 @@ static void show_folder(App *app) {
 	show_devices(app);
 }
 
+static void select_name(App *app, const char *name) {
+	for (int i = 0; i < app->list.count; i++)
+		if (strcmp(app->list.items[i].name, name) == 0)
+			app->list.selected = i;
+}
+
+/* Reads the drive again, keeping the same item selected if it still exists. */
+static void refresh_browser(App *app) {
+	char selected[PATH_SIZE] = "";
+	if (app->list.count)
+		snprintf(selected, sizeof selected, "%s", app->list.items[app->list.selected].name);
+	storage_refresh(app->folder);
+	show_folder(app);
+	select_name(app, selected);
+}
+
 static void browse(App *app, Task task) {
 	app->task = task;
 	app->screen = SCREEN_BROWSE;
+	storage_refresh(app->folder);
 	show_folder(app);
 }
 
@@ -78,7 +97,7 @@ static void confirm(App *app, Task task) {
 	app->screen = SCREEN_CONFIRM;
 	list_clear(&app->list);
 	list_add(&app->list, "Cancel", false);
-	list_add(&app->list, task == TASK_SAVE ? "Replace it" : "Discard changes", false);
+	list_add(&app->list, task == TASK_SAVE ? "Replace it" : task == TASK_RESAVE ? "Save anyway" : "Discard changes", false);
 }
 
 static void new_document(App *app) {
@@ -94,19 +113,40 @@ static void new_document(App *app) {
 	app->screen = SCREEN_EDIT;
 }
 
+/* Remembers what the document's file looks like, to recognise it later. */
+static void note_file(App *app) {
+	struct stat st;
+	bool found = stat(app->path, &st) == 0;
+	app->file_size = found ? st.st_size : -1;
+	app->file_time = found ? st.st_mtime : 0;
+}
+
+/* False if the card was swapped or something else changed the file. */
+static bool file_is_same(const App *app) {
+	struct stat st;
+	return stat(app->path, &st) == 0 && st.st_size == app->file_size && st.st_mtime == app->file_time;
+}
+
 static void open_file(App *app, const char *path) {
 	Editor loaded = { 0 };
 	bool crlf;
-	app->message = file_load(path, &loaded.buf, &crlf);
-	if (app->message)
+	storage_refresh(path);
+	const char *error = file_load(path, &loaded.buf, &crlf);
+	if (error) {
+		/* The list may be out of date, so show what is really there. */
+		refresh_browser(app);
+		app->message = error;
 		return;
+	}
 	ed_free(&app->doc);
 	app->doc = loaded;
 	app->crlf = crlf;
 	strcpy(app->path, path);
+	note_file(app);
 	app->screen = SCREEN_EDIT;
 }
 
+/* The caller must refresh the drive first. */
 static void save_file(App *app, const char *path) {
 	app->screen = SCREEN_EDIT;
 	app->message = file_save(path, &app->doc.buf, app->crlf);
@@ -114,6 +154,7 @@ static void save_file(App *app, const char *path) {
 		return;
 	if (path != app->path)
 		strcpy(app->path, path);
+	note_file(app);
 	app->doc.modified = false;
 	app->message = "Saved";
 }
@@ -123,6 +164,10 @@ static void begin(App *app, Task task) {
 	switch (task) {
 	case TASK_OPEN:
 	case TASK_SAVE: browse(app, task); break;
+	case TASK_RESAVE:
+		storage_refresh(app->path);
+		save_file(app, app->path);
+		break;
 	case TASK_NEW: new_document(app); break;
 	case TASK_EXIT: app->quit = true; break;
 	}
@@ -173,12 +218,14 @@ static void finish_name(App *app, bool replace) {
 	struct stat st;
 	if (!typed_path(app, path))
 		return;
+	storage_refresh(path);
 	if (stat(path, &st) == 0) {
 		if (S_ISDIR(st.st_mode)) {
 			app->message = "A folder already has that name";
 			return;
 		}
-		if (!replace && strcmp(path, app->path) != 0) {
+		bool own_file = strcmp(path, app->path) == 0 && file_is_same(app);
+		if (!replace && !own_file) {
 			confirm(app, TASK_SAVE);
 			return;
 		}
@@ -195,6 +242,7 @@ static void choose_in_browser(App *app) {
 		for (int i = 0; i < storage_place_count; i++)
 			if (strcmp(item->name, storage_places[i].label) == 0)
 				strcpy(app->folder, storage_places[i].path);
+		storage_refresh(app->folder);
 		show_folder(app);
 		return;
 	}
@@ -232,9 +280,7 @@ static void go_up(App *app) {
 	strcpy(child, slash + 1);
 	slash[1] = '\0';
 	show_folder(app);
-	for (int i = 0; i < app->list.count; i++)
-		if (app->list.items[i].is_dir && strcmp(app->list.items[i].name, child) == 0)
-			app->list.selected = i;
+	select_name(app, child);
 }
 
 static void choose(App *app) {
@@ -255,10 +301,15 @@ static void choose(App *app) {
 		switch (app->list.selected) {
 		case MENU_OPEN: begin_or_confirm(app, TASK_OPEN); break;
 		case MENU_SAVE:
-			if (app->path[0])
+			if (!app->path[0]) {
+				begin(app, TASK_SAVE);
+				break;
+			}
+			storage_refresh(app->path);
+			if (file_is_same(app))
 				save_file(app, app->path);
 			else
-				begin(app, TASK_SAVE);
+				confirm(app, TASK_RESAVE);
 			break;
 		case MENU_SAVE_AS: begin(app, TASK_SAVE); break;
 		case MENU_NEW: begin_or_confirm(app, TASK_NEW); break;
@@ -283,7 +334,9 @@ static void update_list(App *app, unsigned down, Direction select) {
 	if (down & BUTTON_R)
 		list_move(&app->list, PAGE_STEP);
 
-	if (down & BUTTON_A) {
+	if (down & BUTTON_Y && app->screen == SCREEN_BROWSE) {
+		refresh_browser(app);
+	} else if (down & BUTTON_A) {
 		choose(app);
 	} else if (down & BUTTON_B) {
 		if (app->screen == SCREEN_BROWSE)
@@ -364,7 +417,12 @@ bool app_update(App *app, const Input *in) {
 	app->held_before = in->buttons;
 
 	bool active = held || in->select != DIR_NONE || in->cursor != DIR_NONE;
-	if (active)
+
+	/* A new press clears the message. One still held must not, or it would
+	   hide the message it has just caused. */
+	bool moved = (in->select != DIR_NONE && in->select != (Direction)app->select_repeat.code) ||
+	             (in->cursor != DIR_NONE && in->cursor != (Direction)app->cursor_repeat.code);
+	if (down || moved)
 		app->message = NULL;
 
 	Screen before = app->screen;

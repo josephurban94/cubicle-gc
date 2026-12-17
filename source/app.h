@@ -2,6 +2,8 @@
 #ifndef CUBICLE_APP_H
 #define CUBICLE_APP_H
 
+#include <sys/types.h>
+
 #include "editor.h"
 #include "input.h"
 #include "keyboard.h"
@@ -18,12 +20,20 @@ typedef enum {
 } Screen;
 
 /* What browsing or confirming will lead to. */
-typedef enum { TASK_OPEN, TASK_SAVE, TASK_NEW, TASK_EXIT } Task;
+typedef enum {
+	TASK_OPEN,
+	TASK_SAVE,    /* under a name chosen by the user */
+	TASK_RESAVE,  /* over a file that is not the one that was opened */
+	TASK_NEW,
+	TASK_EXIT,
+} Task;
 
 typedef struct {
 	Editor doc;
 	char path[PATH_SIZE]; /* empty until the document has a file */
 	bool crlf;
+	off_t file_size; /* of the file when last opened or saved */
+	time_t file_time;
 
 	Screen screen;
 	Task task;
