@@ -1,0 +1,56 @@
+# Cubicle
+
+A small text editor for the Nintendo GameCube, made for original hardware and
+a standard controller.
+
+## Controls
+
+| Control | Editing | Menus and files |
+| --- | --- | --- |
+| D-pad / control stick | Choose a key | Choose an item |
+| C-stick | Move the cursor | |
+| A | Press the key | Select |
+| B | Backspace | Back, or up a folder |
+| X | Space | |
+| Y | Shift; press twice for Shift Lock | |
+| Z | Symbols / letters | |
+| L / R | Start / end of line | Jump 10 items |
+| Start | New line | |
+
+To open or save files, change the TV shape or exit, choose the **Menu** key on
+the on-screen keyboard. The console's Reset button exits without saving.
+
+## Files
+
+Cubicle finds drives in Slot A, Slot B, Serial Port 1 and Serial Port 2, plus
+GC Loader. These include SD Gecko-style adapters, SD2SP2 and USB Dolphin. Cards
+can be FAT16, FAT32 or exFAT.
+
+Files can be up to 4 MB. Windows line endings are kept. Characters outside
+plain English text appear as boxes but are saved unchanged.
+
+## Video
+
+Cubicle uses the video mode set by your loader or console: 480i, 576i or 480p.
+To use 480p, turn it on in Swiss first. Interlaced modes are filtered to reduce
+flicker.
+
+On a 16:9 TV, set **TV shape** to 16:9 in the menu so that letters are not
+stretched.
+
+## Building
+
+With Docker:
+
+    ./build.sh
+
+Or install devkitPPC and [libogc2](https://github.com/extremscorner/libogc2),
+then run `make`. Both create `cubicle.dol`.
+
+`make test` runs the tests on your computer and needs only a C compiler.
+
+## License
+
+GNU General Public License version 3. See [LICENSE](LICENSE).
+
+The fonts are the public domain X11 "misc-fixed" fonts.

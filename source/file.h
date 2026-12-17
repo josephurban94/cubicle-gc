@@ -1,0 +1,18 @@
+/* Loading and saving text files. */
+#ifndef CUBICLE_FILE_H
+#define CUBICLE_FILE_H
+
+#include "buffer.h"
+
+#define FILE_MAX_SIZE (4 * 1024 * 1024)
+
+/* Both return NULL on success, or a short message for the user. */
+
+/* Fills an uninitialized buffer. Windows line endings are converted, and crlf
+   tells file_save() to put them back. */
+const char *file_load(const char *path, Buffer *b, bool *crlf);
+
+/* The old file is only removed once the new one is completely written. */
+const char *file_save(const char *path, const Buffer *b, bool crlf);
+
+#endif

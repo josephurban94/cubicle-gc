@@ -1,0 +1,51 @@
+/* The program itself: screens and what each button does. Hardware independent. */
+#ifndef CUBICLE_APP_H
+#define CUBICLE_APP_H
+
+#include "editor.h"
+#include "input.h"
+#include "keyboard.h"
+#include "list.h"
+
+#define PATH_SIZE 768
+
+typedef enum {
+	SCREEN_EDIT,
+	SCREEN_NAME, /* typing a file name */
+	SCREEN_MENU,
+	SCREEN_BROWSE,
+	SCREEN_CONFIRM,
+} Screen;
+
+/* What browsing or confirming will lead to. */
+typedef enum { TASK_OPEN, TASK_SAVE, TASK_NEW, TASK_EXIT } Task;
+
+typedef struct {
+	Editor doc;
+	char path[PATH_SIZE]; /* empty until the document has a file */
+	bool crlf;
+
+	Screen screen;
+	Task task;
+	Keyboard keyboard;
+	Editor name;
+	List list;
+	char folder[PATH_SIZE]; /* ends in a slash; empty for the list of devices */
+	const char *message;    /* shown until the next input; may be NULL */
+
+	bool wide; /* the TV shows the picture in 16:9 */
+	bool quit;
+
+	unsigned held_before, ignored;
+	Repeat select_repeat, cursor_repeat, a_repeat, b_repeat, x_repeat, start_repeat;
+} App;
+
+bool app_init(App *app);
+void app_free(App *app);
+/* Call once per frame. Returns true if any input was active. */
+bool app_update(App *app, const Input *in);
+
+/* The last part of a path. */
+const char *path_name(const char *path);
+
+#endif
