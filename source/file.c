@@ -36,7 +36,9 @@ const char *file_load(const char *path, Buffer *b, bool *crlf) {
 	struct stat st;
 	if (stat(path, &st) != 0)
 		return "Could not open the file";
-	if (st.st_size > FILE_MAX_SIZE)
+	/* The limit is for the text. With Windows line ends the file may be up to
+	   twice as large. */
+	if (st.st_size > 2 * FILE_MAX_SIZE)
 		return "File is too large (4 MB limit)";
 	if (!buf_init(b, st.st_size + 4096))
 		return "Not enough memory";
@@ -56,6 +58,10 @@ const char *file_load(const char *path, Buffer *b, bool *crlf) {
 	}
 	b->gap_start = st.st_size;
 	*crlf = convert_crlf(b);
+	if (b->gap_start > FILE_MAX_SIZE) {
+		buf_free(b);
+		return "File is too large (4 MB limit)";
+	}
 	return NULL;
 }
 

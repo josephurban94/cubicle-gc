@@ -1680,6 +1680,36 @@ static void test_longest_names(void) {
 	CHECK(remove(from) == 0 && remove(spare) == 0);
 }
 
+/* Whatever can be typed and saved can be opened again. */
+static void test_size_limit(void) {
+	char path[128];
+	snprintf(path, sizeof path, "%sfull.txt", slot);
+	Editor e = { 0 };
+	Buffer b;
+	bool crlf;
+	CHECK(buf_init(&e.buf, FILE_MAX_SIZE));
+	memset(e.buf.data, 'x', FILE_MAX_SIZE);
+	for (size_t i = 39; i < FILE_MAX_SIZE; i += 40)
+		e.buf.data[i] = '\n';
+	e.buf.gap_start = FILE_MAX_SIZE - 1;
+	CHECK(ed_insert(&e, 'y') && !ed_insert(&e, 'z') && buf_len(&e.buf) == FILE_MAX_SIZE);
+
+	/* Windows line ends make the file larger than the text. */
+	for (int windows = 0; windows < 2; windows++) {
+		CHECK(file_save(path, &e.buf, windows) == NULL);
+		const char *error = file_load(path, &b, &crlf);
+		CHECK(!error && crlf == windows && buf_len(&b) == FILE_MAX_SIZE);
+		if (!error)
+			buf_free(&b);
+	}
+	FILE *f = fopen(path, "ab");
+	fputc('x', f);
+	fclose(f);
+	CHECK(file_load(path, &b, &crlf) != NULL);
+	CHECK(remove(path) == 0);
+	ed_free(&e);
+}
+
 /* A name that could not be looked up may be taken, so nothing is written to it. */
 static void test_unreadable_names(void) {
 	App app;
@@ -1902,6 +1932,7 @@ int main(int argc, char **argv) {
 	test_only_text_opens();
 	test_swapping_cards();
 	test_unreadable_names();
+	test_size_limit();
 	test_longest_names();
 	test_held_buttons_do_not_leak();
 	test_deflicker();

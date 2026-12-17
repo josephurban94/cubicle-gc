@@ -653,7 +653,8 @@ static void type(App *app, Editor *ed, char c) {
 	if (c == '\n' && app->screen == SCREEN_NAME)
 		finish_name(app, false);
 	else if (!ed_insert(ed, c))
-		app->message = "Not enough memory: nothing was added";
+		app->message = buf_len(&ed->buf) >= FILE_MAX_SIZE ? "The file is full (4 MB limit): nothing was added"
+		                                                  : "Not enough memory: nothing was added";
 }
 
 static void press_key(App *app, Editor *ed, Fire fire) {

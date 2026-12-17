@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include "file.h"
+
 static size_t line_start(const Editor *e, size_t pos) {
 	while (pos > 0 && buf_at(&e->buf, pos - 1) != '\n')
 		pos--;
@@ -58,7 +60,8 @@ void ed_free(Editor *e) {
 }
 
 bool ed_insert(Editor *e, char c) {
-	if (!buf_insert(&e->buf, e->cursor, &c, 1))
+	/* Longer text could be saved but not opened again. */
+	if (buf_len(&e->buf) >= FILE_MAX_SIZE || !buf_insert(&e->buf, e->cursor, &c, 1))
 		return false;
 	e->cursor++;
 	e->goal_col = ed_column(e);

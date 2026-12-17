@@ -8,8 +8,9 @@
 #define FILE_PATH_SIZE 1024
 
 /* Finds an unused name for a file that will later be renamed to path: the same
-   with ~ added, and a number if needed. A very long name is cut short first. A file that already has such a name may
-   be someone's only copy, so it is never reused. Returns NULL, or a message. */
+   with ~ added, and a number if needed. A very long name is cut short first. A
+   file that already has such a name may be someone's only copy, so it is never
+   reused. Returns NULL, or a message. */
 const char *temporary_name(const char *path, char name[FILE_PATH_SIZE]);
 
 /* These return NULL on success, or a short message for the user. */
