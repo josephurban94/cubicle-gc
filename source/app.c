@@ -2,14 +2,13 @@
 
 #include <dirent.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
-#include <unistd.h>
 
-#include "copy.h"
+#include "app_internal.h"
 #include "file.h"
+#include "paste.h"
 #include "storage.h"
 
 #define SAVE_HERE "[Save in this folder]"
@@ -29,22 +28,11 @@ bool app_init(App *app) {
 	return ed_init(&app->doc) && ed_init(&app->name);
 }
 
-static void forget_originals(App *app) {
-	for (int i = 0; i < app->original_count; i++) {
-		free(app->originals[i].from);
-		free(app->originals[i].to);
-	}
-	free(app->originals);
-	app->originals = NULL;
-	app->original_count = 0;
-}
-
 void app_free(App *app) {
 	ed_free(&app->doc);
 	ed_free(&app->name);
 	list_clear(&app->list);
-	list_clear(&app->paste_items);
-	forget_originals(app);
+	paste_free(app);
 }
 
 static void show_menu(App *app) {
@@ -74,8 +62,7 @@ static void show_devices(App *app) {
 		app->message = "No drives found. Press Y to look again";
 }
 
-/* Falls back to the list of devices if the folder is gone. */
-static void show_folder(App *app) {
+void show_folder(App *app) {
 	list_clear(&app->list);
 	if (app->folder[0]) {
 		if (app->task == TASK_SAVE)
@@ -91,7 +78,7 @@ static void show_folder(App *app) {
 	show_devices(app);
 }
 
-static void select_name(App *app, const char *name) {
+void select_name(App *app, const char *name) {
 	for (int i = 0; i < app->list.count; i++)
 		if (strcmp(app->list.items[i].name, name) == 0)
 			app->list.selected = i;
@@ -107,8 +94,7 @@ static void refresh_browser(App *app) {
 	select_name(app, selected);
 }
 
-/* Which device a path is on, or -1 for the list of devices. */
-static int device_of(const char *path) {
+int device_of(const char *path) {
 	for (int i = 0; i < storage_place_count; i++)
 		if (strncmp(path, storage_places[i].path, strlen(storage_places[i].path)) == 0)
 			return i;
@@ -156,7 +142,7 @@ static void move_in_history(App *app, int step) {
 	go_to(app, app->history[pos]);
 }
 
-static void browse(App *app, Task task) {
+void browse(App *app, Task task) {
 	app->task = task;
 	app->screen = SCREEN_BROWSE;
 	storage_refresh(app->folder);
@@ -171,8 +157,7 @@ static void note_file(App *app) {
 	app->file_time = found ? st.st_mtime : 0;
 }
 
-/* False if the card was swapped or something else changed the file. */
-static bool file_is_same(const App *app) {
+bool file_is_same(const App *app) {
 	struct stat st;
 	return stat(app->path, &st) == 0 && st.st_size == app->file_size && st.st_mtime == app->file_time;
 }
@@ -181,7 +166,7 @@ static bool target_path(const App *app, char path[PATH_SIZE]) {
 	return snprintf(path, PATH_SIZE, "%s%s", app->folder, app->target) < PATH_SIZE;
 }
 
-static bool same_item(const struct stat *a, const struct stat *b) {
+bool same_item(const struct stat *a, const struct stat *b) {
 	return S_ISDIR(a->st_mode) == S_ISDIR(b->st_mode) && a->st_size == b->st_size && a->st_mtime == b->st_mtime;
 }
 
@@ -335,7 +320,7 @@ static void begin_or_confirm(App *app, Task task) {
 		begin(app, task);
 }
 
-static void ask_name(App *app, Naming naming, const char *suggestion) {
+void ask_name(App *app, Naming naming, const char *suggestion) {
 	Editor *name = &app->name;
 	app->naming = naming;
 	app->screen = SCREEN_NAME;
@@ -390,8 +375,7 @@ static void follow_rename(char path[PATH_SIZE], const char *from, const char *to
 		strcpy(path, new_path);
 }
 
-/* Call after moving something, with what file_is_same() said before. */
-static void follow_move(App *app, const char *from, const char *to, bool own_file) {
+void follow_move(App *app, const char *from, const char *to, bool own_file) {
 	for (int i = 0; i < app->history_count; i++)
 		follow_rename(app->history[i], from, to);
 	if (own_file) {
@@ -425,286 +409,6 @@ static const char *create(Naming what, const char *path) {
 	if (stat(path, &st) == 0)
 		return "That name is already taken";
 	return what == NAME_NEW_FOLDER ? folder_create(path) : file_create(path);
-}
-
-static ListItem *paste_item(App *app) {
-	return &app->paste_items.items[app->paste_items.count - 1];
-}
-
-static void paste_item_done(App *app) {
-	free(paste_item(app)->name);
-	app->paste_items.count--;
-}
-
-static bool paste_paths(App *app, char from[PATH_SIZE], char to[PATH_SIZE]) {
-	const char *name = paste_item(app)->name;
-	return snprintf(from, PATH_SIZE, "%s%s", app->paste_from, name) < PATH_SIZE &&
-	       snprintf(to, PATH_SIZE, "%s%s", app->paste_to, name) < PATH_SIZE;
-}
-
-static bool show_progress(void *context, bool checking, int percent) {
-	App *app = context;
-	const char *name = paste_item(app)->name;
-	snprintf(app->progress, sizeof app->progress, "%s %.24s %d%%   Hold B to stop", checking ? "Checking" : "Copying",
-	         path_name(name[0] ? name : app->paste_from), percent);
-	app->message = app->progress;
-	return !app->redraw || !app->redraw(app);
-}
-
-static bool note_original(App *app, const char *from, const char *to, bool merged) {
-	Original *originals = realloc(app->originals, (app->original_count + 1) * sizeof *originals);
-	if (!originals)
-		return false;
-	app->originals = originals;
-	Original *o = &originals[app->original_count];
-	*o = (Original){ .from = strdup(from), .to = strdup(to), .merged = merged };
-	if (!o->from || !o->to || stat(from, &o->stat) != 0) {
-		free(o->from);
-		free(o->to);
-		return false;
-	}
-	app->original_count++;
-	return true;
-}
-
-/* Finishes a move, once everything has been copied and checked. */
-static const char *delete_originals(App *app) {
-	const char *error = NULL;
-	if (app->original_count) {
-		app->message = "Deleting the originals. Do not turn off the console";
-		if (app->redraw)
-			app->redraw(app);
-		storage_refresh(app->paste_from);
-	}
-	/* Backwards, so that merged folders come after what was in them. */
-	for (int i = app->original_count - 1; i >= 0 && !error; i--) {
-		const Original *o = &app->originals[i];
-		struct stat st;
-		bool found = stat(o->from, &st) == 0, own_file = file_is_same(app);
-		if (o->merged) {
-			/* Anything that was skipped is still in it, and then it stays. */
-			if (found && S_ISDIR(st.st_mode) && rmdir(o->from) == 0)
-				follow_move(app, o->from, o->to, own_file);
-		} else if (!found || !same_item(&st, &o->stat)) {
-			error = "Copied. The card has changed, so originals were kept";
-		} else if (item_delete(o->from, S_ISDIR(st.st_mode)) != NULL) {
-			error = "Copied, but some originals could not be deleted";
-		} else {
-			follow_move(app, o->from, o->to, own_file);
-		}
-	}
-	return error;
-}
-
-static void finish_paste(App *app, const char *error) {
-	const char *unfinished = NULL;
-	list_clear(&app->paste_items);
-	if (app->cut && !error)
-		unfinished = delete_originals(app);
-	forget_originals(app);
-	struct stat st;
-	if (app->cut && app->pasted && stat(app->clipboard, &st) != 0)
-		app->clipboard[0] = '\0';
-
-	browse(app, app->task);
-	select_name(app, app->pasted ? path_name(app->paste_to) : app->target);
-	app->message = app->progress;
-	bool moved = app->cut && (app->same_drive || !error);
-	if (error && app->pasted)
-		snprintf(app->progress, sizeof app->progress, "%s %d, then: %s", moved ? "Moved" : "Copied", app->pasted, error);
-	else if (error || unfinished)
-		app->message = error ? error : unfinished;
-	else if (!app->pasted)
-		app->message = moved ? "Nothing was moved" : "Nothing was copied";
-	else if (app->skipped)
-		snprintf(app->progress, sizeof app->progress, "%s and checked. Skipped: %d", moved ? "Moved" : "Copied", app->skipped);
-	else
-		app->message = moved ? "Moved and checked" : "Copied and checked";
-}
-
-/* Copies or moves the next item, and takes it off the list. */
-static const char *paste_next(App *app, const char *from, const char *to, bool replace) {
-	bool is_dir = paste_item(app)->is_dir;
-	const char *error;
-	if (app->cut && app->same_drive) {
-		bool moved, own_file = file_is_same(app);
-		error = move_item(from, to, is_dir, replace, show_progress, app, &moved);
-		if (moved)
-			follow_move(app, from, to, own_file);
-	} else if (app->cut && !note_original(app, from, to, false)) {
-		error = "Could not read the original";
-	} else {
-		error = copy_item(from, to, is_dir, replace, show_progress, app);
-	}
-	if (!error) {
-		app->pasted++;
-		paste_item_done(app);
-	}
-	return error;
-}
-
-static void add_choice(App *app, Choice choice, const char *label) {
-	app->choices[app->list.count] = choice;
-	list_add(&app->list, label, false);
-}
-
-static void ask_about_taken(App *app) {
-	char from[PATH_SIZE], to[PATH_SIZE];
-	bool is_dir = paste_item(app)->is_dir, merging = paste_item(app)->name[0];
-	bool same_kind = is_dir == S_ISDIR(app->taken_stat.st_mode);
-	bool itself = paste_paths(app, from, to) && strcasecmp(from, to) == 0;
-	app->screen = SCREEN_TAKEN;
-	list_clear(&app->list);
-	add_choice(app, CHOICE_SKIP, "Skip");
-	add_choice(app, CHOICE_RENAME, "Choose another name");
-	if (same_kind && !itself)
-		add_choice(app, is_dir ? CHOICE_MERGE : CHOICE_REPLACE, is_dir ? "Merge the folders" : "Overwrite");
-	if (merging) {
-		add_choice(app, CHOICE_SKIP_ALL, "Skip all");
-		add_choice(app, CHOICE_REPLACE_ALL, "Overwrite all");
-	}
-}
-
-/* Pastes what is inside the next folder instead of the folder itself. */
-static const char *merge(App *app, const char *from) {
-	char path[PATH_SIZE];
-	List inside = { 0 };
-	bool complete;
-	const char *error = NULL;
-	if (snprintf(path, sizeof path, "%s/", from) >= PATH_SIZE)
-		return "A path is too long";
-	if (!list_add_folder(&inside, path, &complete) || !complete)
-		error = "Could not read the original";
-
-	char *folder = strdup(paste_item(app)->name);
-	if (!folder)
-		error = "Not enough memory";
-	paste_item_done(app);
-	for (int i = inside.count - 1; i >= 0 && !error; i--) {
-		if (snprintf(path, sizeof path, "%s/%s", folder, inside.items[i].name) >= PATH_SIZE)
-			error = "A path is too long";
-		else if (!list_add(&app->paste_items, path, inside.items[i].is_dir))
-			error = "Not enough memory";
-	}
-	free(folder);
-	list_clear(&inside);
-	return error;
-}
-
-/* Pastes until everything is done or the user must be asked something. The
-   choice is for the next item only. */
-static void continue_paste(App *app, Choice choice) {
-	char from[PATH_SIZE], to[PATH_SIZE];
-	const char *error = NULL;
-	app->screen = SCREEN_BROWSE;
-	show_folder(app);
-	storage_refresh(app->paste_from);
-	storage_refresh(app->paste_to);
-
-	while (app->paste_items.count && !error) {
-		bool is_dir = paste_item(app)->is_dir, merging = paste_item(app)->name[0], replace = false;
-		if (!paste_paths(app, from, to)) {
-			error = "A path is too long";
-			break;
-		}
-		struct stat st;
-		bool taken = stat(to, &st) == 0;
-		/* Agreeing to merge a folder includes the folders inside it. */
-		bool merge_too = taken && is_dir && S_ISDIR(st.st_mode) && merging;
-		if (choice == CHOICE_SKIP || (taken && !merge_too && app->paste_all == CHOICE_SKIP)) {
-			paste_item_done(app);
-			app->skipped++;
-			choice = CHOICE_ASK;
-			continue;
-		}
-		if (taken) {
-			bool both_files = !is_dir && !S_ISDIR(st.st_mode);
-			if (is_dir && path_is_inside(to, from)) {
-				error = "A folder cannot be put inside itself";
-				break;
-			}
-			if ((choice == CHOICE_REPLACE || choice == CHOICE_MERGE) && !same_item(&st, &app->taken_stat)) {
-				error = "The card has changed, so nothing was replaced";
-				break;
-			}
-			if (choice == CHOICE_ASK)
-				choice = app->paste_all;
-			if (merge_too || choice == CHOICE_MERGE) {
-				if (app->cut && !note_original(app, from, to, true))
-					error = "Could not read the original";
-				else
-					error = merge(app, from);
-				choice = CHOICE_ASK;
-				continue;
-			}
-			replace = both_files && choice == CHOICE_REPLACE && strcasecmp(from, to) != 0;
-			if (!replace) {
-				app->taken_stat = st;
-				ask_about_taken(app);
-				return;
-			}
-		}
-		choice = CHOICE_ASK;
-		error = paste_next(app, from, to, replace);
-	}
-	finish_paste(app, error);
-}
-
-static void start_paste(App *app) {
-	struct stat st;
-	strcpy(app->paste_from, app->clipboard);
-	list_clear(&app->paste_items);
-	app->pasted = app->skipped = 0;
-	app->cut = app->clipboard_cut;
-	app->same_drive = device_of(app->clipboard) == device_of(app->folder);
-	app->paste_all = CHOICE_ASK;
-	storage_refresh(app->paste_from);
-	if (stat(app->paste_from, &st) != 0)
-		finish_paste(app, "What you copied is no longer there");
-	else if (snprintf(app->paste_to, PATH_SIZE, "%s%s", app->folder, path_name(app->clipboard)) >= PATH_SIZE)
-		finish_paste(app, "The path is too long");
-	else if (!list_add(&app->paste_items, "", S_ISDIR(st.st_mode)))
-		finish_paste(app, "Not enough memory");
-	else
-		continue_paste(app, CHOICE_ASK);
-}
-
-static void choose_for_taken(App *app) {
-	Choice choice = app->choices[app->list.selected];
-	if (choice == CHOICE_RENAME) {
-		const char *name = paste_item(app)->name;
-		ask_name(app, NAME_PASTE, path_name(name[0] ? name : app->paste_to));
-		return;
-	}
-	if (choice == CHOICE_SKIP_ALL || choice == CHOICE_REPLACE_ALL) {
-		app->paste_all = choice == CHOICE_SKIP_ALL ? CHOICE_SKIP : CHOICE_REPLACE;
-		choice = CHOICE_ASK;
-	}
-	continue_paste(app, choice);
-}
-
-/* Pastes the next item under the name that was typed, then the rest. */
-static void paste_as(App *app, const char *path) {
-	char from[PATH_SIZE], to[PATH_SIZE];
-	struct stat st;
-	storage_refresh(app->paste_from);
-	storage_refresh(path);
-	if (stat(path, &st) == 0) {
-		app->message = "That name is already taken. Choose another";
-		return;
-	}
-	app->screen = SCREEN_BROWSE;
-	show_folder(app);
-	paste_paths(app, from, to);
-	bool whole = !paste_item(app)->name[0];
-	const char *error = paste_next(app, from, path, false);
-	if (error) {
-		finish_paste(app, error);
-		return;
-	}
-	if (whole)
-		strcpy(app->paste_to, path);
-	continue_paste(app, CHOICE_ASK);
 }
 
 static void finish_name(App *app, bool replace) {
@@ -809,7 +513,7 @@ static void choose(App *app) {
 			leave_actions(app);
 			app->message = "Now press X in another folder to paste";
 			break;
-		case ACTION_PASTE: start_paste(app); break;
+		case ACTION_PASTE: paste_start(app); break;
 		case ACTION_NEW_FILE: ask_name(app, NAME_NEW_FILE, ".txt"); break;
 		case ACTION_NEW_FOLDER: ask_name(app, NAME_NEW_FOLDER, ""); break;
 		case ACTION_RENAME: ask_name(app, NAME_RENAME, app->target); break;
@@ -817,7 +521,7 @@ static void choose(App *app) {
 		case ACTION_COUNT: break;
 		}
 	} else if (app->screen == SCREEN_TAKEN) {
-		choose_for_taken(app);
+		paste_choose(app);
 	} else if (app->screen == SCREEN_DELETE) {
 		if (app->list.selected == 1)
 			delete_target(app);
@@ -890,7 +594,7 @@ static void update_list(App *app, unsigned down, const Input *in) {
 		else if (app->screen == SCREEN_ACTIONS || app->screen == SCREEN_DELETE)
 			leave_actions(app);
 		else if (app->screen == SCREEN_TAKEN)
-			finish_paste(app, app->pasted ? "Stopped" : "Stopped. Nothing was copied");
+			paste_stop(app);
 		else if (app->screen == SCREEN_CONFIRM && app->task == TASK_SAVE)
 			app->screen = SCREEN_NAME;
 		else
@@ -916,7 +620,7 @@ static void press_key(App *app, Editor *ed, Fire fire) {
 	else if (key.type == KEY_MENU && app->screen == SCREEN_NAME && app->naming == NAME_SAVE)
 		browse(app, TASK_SAVE);
 	else if (key.type == KEY_MENU && app->screen == SCREEN_NAME && app->naming == NAME_PASTE)
-		ask_about_taken(app);
+		paste_ask(app);
 	else if (key.type == KEY_MENU && app->screen == SCREEN_NAME)
 		leave_actions(app);
 	else if (key.type == KEY_MENU)
