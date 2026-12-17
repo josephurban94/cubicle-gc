@@ -770,6 +770,37 @@ static void test_delete(void) {
 	pick(&app, "Delete");
 	CHECK(!exists("open.txt") && app.doc.modified && text_is(&app.doc, "only copy"));
 
+	/* So opening another file asks first. Cancel goes back to the text. */
+	write_file("another.txt", "another");
+	write_file("binary.txt", "");
+	snprintf(path, sizeof path, "%sbinary.txt", card);
+	FILE *binary = fopen(path, "wb");
+	fputc(0, binary);
+	fclose(binary);
+	press(&app, BUTTON_Y);
+	pick(&app, "another.txt");
+	CHECK(app.screen == SCREEN_CONFIRM && text_is(&app.doc, "only copy"));
+	press(&app, BUTTON_A);
+	CHECK(app.screen == SCREEN_EDIT && app.doc.modified && text_is(&app.doc, "only copy"));
+
+	/* Looking at files does not ask. If one cannot be opened, the text stays. */
+	press_menu_key(&app);
+	pick(&app, "Open");
+	CHECK(app.screen == SCREEN_BROWSE);
+	pick(&app, "binary.txt");
+	pick(&app, "Discard changes");
+	CHECK(app.screen == SCREEN_BROWSE && app.message && selected_is(&app, "binary.txt"));
+	CHECK(app.doc.modified && text_is(&app.doc, "only copy"));
+	pick(&app, "another.txt");
+	pick(&app, "Discard changes");
+	CHECK(app.screen == SCREEN_EDIT && !app.doc.modified && text_is(&app.doc, "another"));
+	CHECK(strcmp(path_name(app.path), "another.txt") == 0);
+	remove(path);
+	snprintf(path, sizeof path, "%sanother.txt", card);
+	remove(path);
+	press_menu_key(&app);
+	pick(&app, "Open");
+
 	/* A folder that cannot be emptied is reported. */
 	snprintf(path, sizeof path, "%sstuck", card);
 	mkdir(path, 0755);
@@ -1264,6 +1295,8 @@ static void test_move_within_drive(void) {
 	/* Overwriting the open file leaves its text only in the editor, and saving it
 	   must not silently replace the file that was pasted. The size and date are the
 	   same here, as they can be on a FlippyDrive. */
+	CHECK(app.doc.modified); /* from being overwritten above */
+	app.doc.modified = false;
 	for (int cut = 0; cut < 2; cut++) {
 		write_file("box/note.txt", "old");
 		write_file("note.txt", "new");

@@ -472,6 +472,11 @@ static void choose_in_browser(App *app) {
 		visit(app, path);
 	} else if (app->task == TASK_SAVE) {
 		ask_name(app, NAME_SAVE, item->name);
+	} else if (app->doc.modified) {
+		/* Ask only now: until a file is opened nothing is lost, and what was done
+		   while browsing may have left the text unsaved. */
+		snprintf(app->target, sizeof app->target, "%s", item->name);
+		confirm(app, TASK_OPEN);
 	} else {
 		open_file(app, path);
 	}
@@ -534,6 +539,12 @@ static void choose(App *app) {
 			app->screen = SCREEN_NAME;
 			if (yes)
 				finish_name(app, true);
+		} else if (yes && app->task == TASK_OPEN) {
+			char path[PATH_SIZE];
+			bool fits = target_path(app, path);
+			leave_actions(app);
+			if (fits)
+				open_file(app, path);
 		} else if (yes) {
 			begin(app, app->task);
 		} else {
@@ -541,7 +552,7 @@ static void choose(App *app) {
 		}
 	} else {
 		switch (app->list.selected) {
-		case MENU_OPEN: begin_or_confirm(app, TASK_OPEN); break;
+		case MENU_OPEN: begin(app, TASK_OPEN); break;
 		case MENU_SAVE:
 			if (!app->path[0]) {
 				begin(app, TASK_SAVE);
