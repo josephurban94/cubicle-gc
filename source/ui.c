@@ -148,7 +148,9 @@ static void draw_list_screen(const View *v, const App *app) {
 		strcpy(title, "Cubicle");
 	}
 
-	const char *help = app->screen == SCREEN_BROWSE ? "A Choose  B Back  Y Refresh" : "A Choose  B Back";
+	const char *help = app->screen != SCREEN_BROWSE ? "A Choose  B Back"
+	                 : app->folder[0] ? "A Choose  B Up  L Back  R Forward  Y Refresh"
+	                                  : "A Choose  B Close  L Back  R Forward  Y Refresh";
 
 	/* Keep the selection in the middle until the list reaches an end. */
 	int top = list->selected - rows / 2;

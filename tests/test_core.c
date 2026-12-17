@@ -415,6 +415,106 @@ static void test_files(void) {
 	buf_free(&b);
 }
 
+static bool selected_is(const App *app, const char *name) {
+	return app->list.count && strcmp(app->list.items[app->list.selected].name, name) == 0;
+}
+
+static void test_folder_history(void) {
+	App app;
+	app_init(&app);
+	char games[128], deep[128];
+	snprintf(games, sizeof games, "%sgames/", slot);
+	snprintf(deep, sizeof deep, "%sgames/deep/", slot);
+	char real[128];
+	snprintf(real, sizeof real, "%sgames/deep", card);
+	mkdir(real, 0755);
+
+	press_menu_key(&app);
+	pick(&app, "Open");
+	press(&app, BUTTON_L); /* nowhere to go yet */
+	press(&app, BUTTON_R);
+	CHECK(app.screen == SCREEN_BROWSE && !app.folder[0]);
+	pick(&app, "Test card");
+	pick(&app, "games");
+	pick(&app, "deep");
+	CHECK(strcmp(app.folder, deep) == 0);
+
+	/* Back selects the folder it came from. Forward returns there. */
+	press(&app, BUTTON_L);
+	CHECK(strcmp(app.folder, games) == 0 && selected_is(&app, "deep"));
+	press(&app, BUTTON_L);
+	CHECK(strcmp(app.folder, slot) == 0 && selected_is(&app, "games"));
+	press(&app, BUTTON_L);
+	CHECK(!app.folder[0] && selected_is(&app, "Test card"));
+	press(&app, BUTTON_L);
+	CHECK(app.screen == SCREEN_BROWSE && !app.folder[0]);
+	for (int i = 0; i < 5; i++)
+		press(&app, BUTTON_R);
+	CHECK(strcmp(app.folder, deep) == 0);
+
+	/* Going up is a visit too, so Back undoes it and Forward is forgotten. */
+	press(&app, BUTTON_B);
+	CHECK(strcmp(app.folder, games) == 0 && selected_is(&app, "deep"));
+	press(&app, BUTTON_R);
+	CHECK(strcmp(app.folder, games) == 0);
+	press(&app, BUTTON_L);
+	CHECK(strcmp(app.folder, deep) == 0);
+
+	/* History survives closing the browser, and a folder that has gone. */
+	press(&app, BUTTON_L);
+	press(&app, BUTTON_L);
+	press(&app, BUTTON_L);
+	press(&app, BUTTON_B);
+	CHECK(app.screen == SCREEN_EDIT);
+	press_menu_key(&app);
+	pick(&app, "Open");
+	press(&app, BUTTON_R);
+	press(&app, BUTTON_R);
+	CHECK(remove(real) == 0);
+	press(&app, BUTTON_R);
+	CHECK(app.screen == SCREEN_BROWSE && !app.folder[0] && app.message);
+	press(&app, BUTTON_L);
+	CHECK(strcmp(app.folder, games) == 0 && !app.message);
+
+	/* Back to a drive notices a swapped card. */
+	press(&app, BUTTON_L);
+	press(&app, BUTTON_L);
+	CHECK(!app.folder[0]);
+	next_card = other_card;
+	press(&app, BUTTON_R);
+	CHECK(strcmp(app.folder, slot) == 0 && app.list.count == 0);
+	next_card = card;
+	press(&app, BUTTON_Y);
+
+	/* The oldest visits are dropped when there are too many. */
+	for (int i = 0; i < HISTORY_SIZE; i++) {
+		pick(&app, "games");
+		press(&app, BUTTON_B);
+	}
+	CHECK(app.history_count == HISTORY_SIZE && strcmp(app.folder, slot) == 0);
+	for (int i = 0; i < HISTORY_SIZE + 5; i++)
+		press(&app, BUTTON_L);
+	CHECK(strcmp(app.folder, games) == 0 && app.history_pos == 0);
+
+	/* The C-stick jumps through long lists, and L and R leave menus alone. */
+	list_clear(&app.list);
+	for (int i = 0; i < 25; i++)
+		list_add(&app.list, "x", false);
+	app_update(&app, &(Input){ .cursor = DIR_DOWN });
+	app_update(&app, &(Input){ 0 });
+	CHECK(app.list.selected == 10);
+	app_update(&app, &(Input){ .cursor = DIR_UP });
+	app_update(&app, &(Input){ 0 });
+	CHECK(app.list.selected == 0);
+	for (int i = 0; i < 3; i++) /* the drive, the devices, the editor */
+		press(&app, BUTTON_B);
+	CHECK(app.screen == SCREEN_EDIT);
+	press_menu_key(&app);
+	press(&app, BUTTON_R);
+	CHECK(app.screen == SCREEN_MENU && app.list.selected == 0);
+	app_free(&app);
+}
+
 static void test_swapping_cards(void) {
 	App app;
 	app_init(&app);
@@ -627,6 +727,7 @@ int main(int argc, char **argv) {
 	test_repeat();
 	test_stick();
 	test_files();
+	test_folder_history();
 	test_swapping_cards();
 	test_held_buttons_do_not_leak();
 	test_deflicker();

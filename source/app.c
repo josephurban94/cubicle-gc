@@ -21,6 +21,7 @@ const char *path_name(const char *path) {
 bool app_init(App *app) {
 	memset(app, 0, sizeof *app);
 	kb_init(&app->keyboard);
+	app->history_count = 1; /* the list of devices */
 	return ed_init(&app->doc) && ed_init(&app->name);
 }
 
@@ -65,6 +66,7 @@ static void show_folder(App *app) {
 			list_add(&app->list, SAVE_HERE, false);
 		if (list_add_folder(&app->list, app->folder))
 			return;
+		app->message = "That folder is no longer there";
 	}
 	show_devices(app);
 }
@@ -83,6 +85,55 @@ static void refresh_browser(App *app) {
 	storage_refresh(app->folder);
 	show_folder(app);
 	select_name(app, selected);
+}
+
+/* Which device a path is on, or -1 for the list of devices. */
+static int device_of(const char *path) {
+	for (int i = 0; i < storage_place_count; i++)
+		if (strncmp(path, storage_places[i].path, strlen(storage_places[i].path)) == 0)
+			return i;
+	return -1;
+}
+
+/* Changes folder. If the old one is somewhere inside the new one, the item that
+   leads back to it is selected. */
+static void go_to(App *app, const char *path) {
+	char old[PATH_SIZE];
+	strcpy(old, app->folder);
+	strcpy(app->folder, path);
+	int old_device = device_of(old);
+	if (path[0] && device_of(path) != old_device)
+		storage_refresh(path);
+	show_folder(app);
+
+	size_t len = strlen(app->folder);
+	if (!len && old_device >= 0) {
+		select_name(app, storage_places[old_device].label);
+	} else if (len && strncmp(old, app->folder, len) == 0) {
+		char *child = old + len;
+		child[strcspn(child, "/")] = '\0';
+		select_name(app, child);
+	}
+}
+
+/* Goes to a folder the user chose, which Back can return from. */
+static void visit(App *app, const char *path) {
+	if (app->history_pos == HISTORY_SIZE - 1)
+		memmove(app->history[0], app->history[1], sizeof app->history - sizeof app->history[0]);
+	else
+		app->history_pos++;
+	strcpy(app->history[app->history_pos], path);
+	app->history_count = app->history_pos + 1;
+	go_to(app, path);
+}
+
+/* Back is -1 and Forward is 1. */
+static void move_in_history(App *app, int step) {
+	int pos = app->history_pos + step;
+	if (pos < 0 || pos >= app->history_count)
+		return;
+	app->history_pos = pos;
+	go_to(app, app->history[pos]);
 }
 
 static void browse(App *app, Task task) {
@@ -239,11 +290,12 @@ static void choose_in_browser(App *app) {
 	const ListItem *item = &app->list.items[app->list.selected];
 
 	if (!app->folder[0]) {
-		for (int i = 0; i < storage_place_count; i++)
-			if (strcmp(item->name, storage_places[i].label) == 0)
-				strcpy(app->folder, storage_places[i].path);
-		storage_refresh(app->folder);
-		show_folder(app);
+		for (int i = 0; i < storage_place_count; i++) {
+			if (strcmp(item->name, storage_places[i].label) == 0) {
+				visit(app, storage_places[i].path);
+				return;
+			}
+		}
 		return;
 	}
 
@@ -255,8 +307,7 @@ static void choose_in_browser(App *app) {
 	if (snprintf(path, sizeof path, "%s%s%s", app->folder, item->name, item->is_dir ? "/" : "") >= PATH_SIZE) {
 		app->message = "The path is too long";
 	} else if (item->is_dir) {
-		strcpy(app->folder, path);
-		show_folder(app);
+		visit(app, path);
 	} else if (app->task == TASK_SAVE) {
 		ask_name(app, item->name);
 	} else {
@@ -269,18 +320,16 @@ static void go_up(App *app) {
 		app->screen = SCREEN_EDIT;
 		return;
 	}
-	size_t end = strlen(app->folder) - 1;
-	app->folder[end] = '\0';
-	char *slash = strrchr(app->folder, '/');
-	if (!slash) {
-		show_devices(app);
-		return;
+	char parent[PATH_SIZE];
+	strcpy(parent, app->folder);
+	int device = device_of(parent);
+	if (device < 0 || strcmp(parent, storage_places[device].path) == 0) {
+		parent[0] = '\0';
+	} else {
+		parent[strlen(parent) - 1] = '\0';
+		strrchr(parent, '/')[1] = '\0';
 	}
-	char child[PATH_SIZE];
-	strcpy(child, slash + 1);
-	slash[1] = '\0';
-	show_folder(app);
-	select_name(app, child);
+	visit(app, parent);
 }
 
 static void choose(App *app) {
@@ -322,24 +371,31 @@ static void choose(App *app) {
 	}
 }
 
-static void update_list(App *app, unsigned down, Direction select) {
-	if (repeat_update(&app->select_repeat, select)) {
-		if (select == DIR_UP)
+static void update_list(App *app, unsigned down, const Input *in) {
+	if (repeat_update(&app->select_repeat, in->select)) {
+		if (in->select == DIR_UP)
 			list_move(&app->list, -1);
-		if (select == DIR_DOWN)
+		if (in->select == DIR_DOWN)
 			list_move(&app->list, 1);
 	}
-	if (down & BUTTON_L)
-		list_move(&app->list, -PAGE_STEP);
-	if (down & BUTTON_R)
-		list_move(&app->list, PAGE_STEP);
+	if (repeat_update(&app->cursor_repeat, in->cursor)) {
+		if (in->cursor == DIR_UP)
+			list_move(&app->list, -PAGE_STEP);
+		if (in->cursor == DIR_DOWN)
+			list_move(&app->list, PAGE_STEP);
+	}
 
-	if (down & BUTTON_Y && app->screen == SCREEN_BROWSE) {
+	bool browsing = app->screen == SCREEN_BROWSE;
+	if (browsing && down & BUTTON_Y) {
 		refresh_browser(app);
+	} else if (browsing && down & BUTTON_L) {
+		move_in_history(app, -1);
+	} else if (browsing && down & BUTTON_R) {
+		move_in_history(app, 1);
 	} else if (down & BUTTON_A) {
 		choose(app);
 	} else if (down & BUTTON_B) {
-		if (app->screen == SCREEN_BROWSE)
+		if (browsing)
 			go_up(app);
 		else if (app->screen == SCREEN_CONFIRM && app->task == TASK_SAVE)
 			app->screen = SCREEN_NAME;
@@ -429,7 +485,7 @@ bool app_update(App *app, const Input *in) {
 	if (app->screen == SCREEN_EDIT || app->screen == SCREEN_NAME)
 		update_text(app, held, down, in);
 	else
-		update_list(app, down, in->select);
+		update_list(app, down, in);
 
 	/* A press that changes the screen must not also act on the new one. */
 	if (app->screen != before)

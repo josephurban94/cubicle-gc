@@ -8,13 +8,13 @@ a standard controller.
 | Control | Editing | Menus and files |
 | --- | --- | --- |
 | D-pad / control stick | Choose a key | Choose an item |
-| C-stick | Move the cursor | |
+| C-stick | Move the cursor | Jump 10 items |
 | A | Press the key | Select |
-| B | Backspace | Back, or up a folder |
+| B | Backspace | Back; in files, up a folder |
 | X | Space | |
 | Y | Shift; press twice for Shift Lock | Refresh |
 | Z | Symbols / letters | |
-| L / R | Start / end of line | Jump 10 items |
+| L / R | Start / end of line | Back / forward through visited folders |
 | Start | New line | |
 
 To open or save files, change the TV shape or exit, choose the **Menu** key on

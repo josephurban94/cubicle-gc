@@ -10,6 +10,7 @@
 #include "list.h"
 
 #define PATH_SIZE 768
+#define HISTORY_SIZE 32
 
 typedef enum {
 	SCREEN_EDIT,
@@ -41,6 +42,8 @@ typedef struct {
 	Editor name;
 	List list;
 	char folder[PATH_SIZE]; /* ends in a slash; empty for the list of devices */
+	char history[HISTORY_SIZE][PATH_SIZE]; /* folders visited, for Back and Forward */
+	int history_count, history_pos;
 	const char *message;    /* shown until the next input; may be NULL */
 
 	bool wide; /* the TV shows the picture in 16:9 */
