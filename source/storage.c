@@ -3,6 +3,7 @@
 #include <fat.h>
 #include <gccore.h>
 #include <ogc/mmce.h>
+#include <stdio.h>
 #include <string.h>
 
 /* The library prefers get_io_gcsda() and so on, but those remember the first
@@ -10,19 +11,26 @@
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 #include <sdcard/gcsd.h>
 
+#include "flippydrive.h"
+
 #define CACHE_PAGES 32
 #define SECTORS_PER_PAGE 8
 #define MAX_PARTITIONS 4
+
+static char flash_label[64] = "FlippyDrive internal flash";
 
 const Place storage_places[] = {
 	{ "carda:/", "Slot A / Serial Port 1" },
 	{ "cardb:/", "Slot B" },
 	{ "sd:/", "Serial Port 2 (SD2SP2)" },
 	{ "dvd:/", "Disc drive (GC Loader)" },
+	{ "fldrv:/", "FlippyDrive SD card" },
+	{ "fdffs:/", flash_label },
 };
 const int storage_place_count = sizeof storage_places / sizeof storage_places[0];
 
-/* What may be connected at each place. Smart memory cards such as FlipperMCE
+/* What may be connected at each place, except those of the FlippyDrive, which
+   come last and have a driver of their own. Smart memory cards such as FlipperMCE
    are tried before SD adapters, a group that includes USB Dolphin. */
 static DISC_INTERFACE *const interfaces[][2] = {
 	{ &__io_mmcea, &__io_gcsda },
@@ -30,6 +38,7 @@ static DISC_INTERFACE *const interfaces[][2] = {
 	{ &__io_mmce2, &__io_gcsd2 },
 	{ &__io_gcode, NULL },
 };
+#define DISK_COUNT ((int)(sizeof interfaces / sizeof interfaces[0]))
 
 /* The drive name without ":/". */
 static void drive_name(int place, char name[16]) {
@@ -62,16 +71,19 @@ static void connect(int place) {
 void storage_refresh(const char *path) {
 	dvmRegisterFsDriver(&g_vfatFsDriver);
 	dvmRegisterFsDriver(&g_exfatFsDriver);
-	for (int i = 0; i < storage_place_count; i++) {
+	for (int i = 0; i < DISK_COUNT; i++) {
 		const char *root = storage_places[i].path;
 		if (!path[0] || strncmp(path, root, strlen(root)) == 0) {
 			disconnect(i);
 			connect(i);
 		}
 	}
+	const char *version = path[0] ? NULL : flippydrive_connect();
+	if (version)
+		snprintf(flash_label, sizeof flash_label, "FlippyDrive internal flash (firmware %s)", version);
 }
 
 void storage_close(void) {
-	for (int i = 0; i < storage_place_count; i++)
+	for (int i = 0; i < DISK_COUNT; i++)
 		disconnect(i);
 }

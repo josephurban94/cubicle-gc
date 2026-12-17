@@ -23,8 +23,9 @@ the on-screen keyboard. The console's Reset button exits without saving.
 ## Files
 
 Cubicle finds drives in Slot A, Slot B, Serial Port 1 and Serial Port 2, plus
-GC Loader. These include SD Gecko-style adapters, SD2SP2 and USB Dolphin. Cards
-can be FAT16, FAT32 or exFAT.
+GC Loader and FlippyDrive. These include SD Gecko-style adapters, SD2SP2 and USB
+Dolphin. Cards can be FAT16, FAT32 or exFAT. FlippyDrive's SD card and internal
+flash appear as two drives, and the list shows its firmware version.
 
 After swapping a card or drive, press Y in the file list to read it again. If
 you save after swapping and the file there is not the one you opened, Cubicle
@@ -57,4 +58,7 @@ then run `make`. Both create `cubicle.dol`.
 
 GNU General Public License version 3. See [LICENSE](LICENSE).
 
-The fonts are the public domain X11 "misc-fixed" fonts.
+The fonts are the public domain X11 "misc-fixed" fonts. The FlippyDrive driver
+(`source/flippy.c` and `source/flippy.h`) is by Extrems, from
+[Swiss](https://github.com/emukidid/swiss-gc), under version 2 or later of the
+license.

@@ -13,7 +13,8 @@ all: $(TARGET).dol
 
 # The tests use the normal compiler, so they work without devkitPPC.
 HOST_CC ?= cc
-TEST_SOURCES := tests/test_core.c $(filter-out source/main.c source/video.c source/storage.c,$(wildcard source/*.c))
+HARDWARE_SOURCES := $(addprefix source/,main.c video.c storage.c flippy.c flippydrive.c)
+TEST_SOURCES := tests/test_core.c $(filter-out $(HARDWARE_SOURCES),$(wildcard source/*.c))
 
 test: $(TEST_BUILD)/test_core
 	./$<
