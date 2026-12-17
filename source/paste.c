@@ -119,10 +119,9 @@ static void finish_paste(App *app, const char *error) {
 
 /* Copies or moves the next item, and takes it off the list. */
 static const char *paste_next(App *app, const char *from, const char *to, bool replace) {
-	bool is_dir = next_item(app)->is_dir;
+	bool is_dir = next_item(app)->is_dir, moved = false, own_file = file_is_same(app);
 	const char *error;
 	if (app->cut && app->same_drive) {
-		bool moved, own_file = file_is_same(app);
 		error = move_item(from, to, is_dir, replace, show_progress, app, &moved);
 		if (moved)
 			follow_move(app, from, to, own_file);
@@ -130,6 +129,12 @@ static const char *paste_next(App *app, const char *from, const char *to, bool r
 		error = "Could not read the original";
 	} else {
 		error = copy_item(from, to, is_dir, replace, show_progress, app);
+	}
+	/* If this replaced the open file, the text in the editor is now the only copy.
+	   Saving must ask first, even if both files have the same size and date. */
+	if (replace && own_file && strcasecmp(to, app->path) == 0 && (!error || moved || !file_is_same(app))) {
+		app->doc.modified = true;
+		app->file_size = -1;
 	}
 	if (!error) {
 		app->pasted++;

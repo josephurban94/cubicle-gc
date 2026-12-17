@@ -1192,6 +1192,15 @@ static void empty_drive(const char *drive, const char *const *names) {
 	}
 }
 
+/* Gives two files the same date. */
+static void same_time(const char *a, const char *b) {
+	char path[128];
+	for (int i = 0; i < 2; i++) {
+		snprintf(path, sizeof path, "%s%s", card, i ? b : a);
+		CHECK(utime(path, &(struct utimbuf){ 1000000000, 1000000000 }) == 0);
+	}
+}
+
 static void test_move_within_drive(void) {
 	App app;
 	app_init(&app);
@@ -1251,6 +1260,42 @@ static void test_move_within_drive(void) {
 	pick(&app, "Overwrite");
 	CHECK(!damage_next && strcmp(app.message, "Moved, but its contents have changed") == 0);
 	CHECK(!exists("note.txt") && exists("box/note.txt") && file_is("box/note.txt~", "newer"));
+
+	/* Overwriting the open file leaves its text only in the editor, and saving it
+	   must not silently replace the file that was pasted. The size and date are the
+	   same here, as they can be on a FlippyDrive. */
+	for (int cut = 0; cut < 2; cut++) {
+		write_file("box/note.txt", "old");
+		write_file("note.txt", "new");
+		same_time("box/note.txt", "note.txt");
+		go_to_drive(&app, "Test card");
+		pick(&app, "box");
+		pick(&app, "note.txt");
+		press_menu_key(&app);
+		pick(&app, "Open");
+		go_to_drive(&app, "Test card");
+		(cut ? cut_from : copy_from)(&app, "note.txt");
+		pick(&app, "box");
+		paste_copied(&app, "note.txt");
+		stop_at_percent = 1;
+		pick(&app, "Overwrite");
+		CHECK(file_is("box/note.txt", "old") && !app.doc.modified);
+		stop_at_percent = 101;
+		paste_copied(&app, "note.txt");
+		pick(&app, "Overwrite");
+		CHECK(file_is("box/note.txt", "new") && app.doc.modified && text_is(&app.doc, "old"));
+		same_time("box/note.txt", "box/note.txt");
+		app.screen = SCREEN_EDIT;
+		press(&app, 0);
+		press_menu_key(&app);
+		pick(&app, "Save");
+		CHECK(app.screen == SCREEN_CONFIRM && file_is("box/note.txt", "new"));
+		press(&app, BUTTON_A);
+		CHECK(app.screen == SCREEN_EDIT && app.doc.modified);
+		app.doc.modified = false;
+		press_menu_key(&app);
+		pick(&app, "Open");
+	}
 
 	/* Merging. Skipped files stay behind, so their folder does too. */
 	static const char *const all[] = { "box", "things", "note.txt", "from", NULL };

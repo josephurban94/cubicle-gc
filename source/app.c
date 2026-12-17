@@ -365,23 +365,24 @@ static bool typed_path(App *app, char path[PATH_SIZE]) {
 	return true;
 }
 
-/* Updates a path to something that was renamed or is inside it. */
-static void follow_rename(char path[PATH_SIZE], const char *from, const char *to) {
+/* Updates a path to something that was renamed or is inside it. Returns true if
+   the path changed. */
+static bool follow_rename(char path[PATH_SIZE], const char *from, const char *to) {
 	size_t from_len = strlen(from);
 	char new_path[PATH_SIZE];
 	if (strncasecmp(path, from, from_len) != 0 || (path[from_len] && path[from_len] != '/'))
-		return;
-	if (snprintf(new_path, sizeof new_path, "%s%s", to, path + from_len) < PATH_SIZE)
-		strcpy(path, new_path);
+		return false;
+	if (snprintf(new_path, sizeof new_path, "%s%s", to, path + from_len) >= PATH_SIZE)
+		return false;
+	strcpy(path, new_path);
+	return true;
 }
 
 void follow_move(App *app, const char *from, const char *to, bool own_file) {
 	for (int i = 0; i < app->history_count; i++)
 		follow_rename(app->history[i], from, to);
-	if (own_file) {
-		follow_rename(app->path, from, to);
+	if (own_file && follow_rename(app->path, from, to))
 		note_file(app);
-	}
 }
 
 static const char *rename_target(App *app, const char *to) {
