@@ -281,6 +281,8 @@ static void confirm(App *app, Task task) {
 	app->screen = SCREEN_CONFIRM;
 	list_clear(&app->list);
 	list_add(&app->list, "Cancel", false);
+	if (task == TASK_CLOSE)
+		list_add(&app->list, "Save", false);
 	list_add(&app->list, task == TASK_SAVE ? "Replace it" : task == TASK_RESAVE ? "Save anyway" : "Discard changes", false);
 }
 
@@ -345,6 +347,9 @@ static void open_file(App *app, const char *path) {
 
 /* The caller must refresh the drive first. */
 static void save_file(App *app, const char *path) {
+	/* Close waits for this save only, whatever comes of it. */
+	bool closing = app->closing;
+	app->closing = false;
 	app->screen = SCREEN_EDIT;
 	app->message = file_save(path, &app->doc.buf, app->crlf);
 	if (app->message)
@@ -354,6 +359,25 @@ static void save_file(App *app, const char *path) {
 	note_file(app);
 	app->doc.modified = false;
 	app->message = "Saved";
+	if (closing)
+		close_document(app);
+}
+
+/* Asks first if the file is not the one that was opened. */
+static void save(App *app) {
+	if (!app->path[0]) {
+		browse(app, TASK_SAVE);
+		return;
+	}
+	storage_refresh(app->path);
+	if (file_is_same(app)) {
+		save_file(app, app->path);
+	} else if (look(app->path, &app->taken_stat)) {
+		confirm(app, TASK_RESAVE);
+	} else {
+		app->screen = SCREEN_EDIT;
+		app->message = FILE_UNKNOWN;
+	}
 }
 
 static void save_anyway(App *app) {
@@ -493,6 +517,9 @@ static void finish_name(App *app, bool replace) {
 		select_name(app, path_name(path));
 		return;
 	}
+	/* Close waits only for a save that goes ahead. */
+	bool closing = app->closing;
+	app->closing = false;
 	bool found = stat(path, &st) == 0;
 	if (!found && errno != ENOENT) {
 		app->message = NAME_UNKNOWN;
@@ -511,10 +538,12 @@ static void finish_name(App *app, bool replace) {
 		bool own_file = strcmp(path, app->path) == 0 && file_is_same(app);
 		if (!replace && !own_file) {
 			app->taken_stat = st;
+			app->closing = closing;
 			confirm(app, TASK_SAVE);
 			return;
 		}
 	}
+	app->closing = closing;
 	save_file(app, path);
 }
 
@@ -606,35 +635,26 @@ static void choose(App *app) {
 		else
 			leave_actions(app);
 	} else if (app->screen == SCREEN_CONFIRM) {
-		bool yes = app->list.selected == 1;
+		int answer = app->list.selected; /* Cancel is first */
 		if (app->task == TASK_SAVE) {
 			app->screen = SCREEN_NAME;
-			if (yes)
+			if (answer)
 				finish_name(app, true);
-		} else if (yes && app->task == TASK_RESAVE) {
-			save_anyway(app);
-		} else if (yes) {
-			close_document(app);
-		} else {
+			else
+				app->closing = false;
+		} else if (!answer) {
 			app->screen = SCREEN_EDIT;
+		} else if (app->task == TASK_RESAVE) {
+			save_anyway(app);
+		} else if (answer == 1) {
+			app->closing = true;
+			save(app);
+		} else {
+			close_document(app);
 		}
 	} else {
 		switch (app->editing ? app->list.selected : browser_menu[app->list.selected]) {
-		case MENU_SAVE:
-			if (!app->path[0]) {
-				browse(app, TASK_SAVE);
-				break;
-			}
-			storage_refresh(app->path);
-			if (file_is_same(app)) {
-				save_file(app, app->path);
-			} else if (look(app->path, &app->taken_stat)) {
-				confirm(app, TASK_RESAVE);
-			} else {
-				app->screen = SCREEN_EDIT;
-				app->message = FILE_UNKNOWN;
-			}
-			break;
+		case MENU_SAVE: save(app); break;
 		case MENU_SAVE_AS: browse(app, TASK_SAVE); break;
 		case MENU_CLOSE:
 			if (app->doc.modified)
@@ -650,6 +670,12 @@ static void choose(App *app) {
 		case MENU_EXIT: app->quit = true; break;
 		}
 	}
+}
+
+/* B on a question does the same as Cancel. */
+static void cancel(App *app) {
+	app->list.selected = 0;
+	choose(app);
 }
 
 static void update_list(App *app, unsigned down, const Input *in) {
@@ -689,8 +715,8 @@ static void update_list(App *app, unsigned down, const Input *in) {
 			leave_actions(app);
 		else if (app->screen == SCREEN_TAKEN)
 			paste_stop(app);
-		else if (app->screen == SCREEN_CONFIRM && app->task == TASK_SAVE)
-			app->screen = SCREEN_NAME;
+		else if (app->screen == SCREEN_CONFIRM)
+			cancel(app);
 		else
 			app->screen = SCREEN_EDIT;
 	}
@@ -783,6 +809,10 @@ bool app_update(App *app, const Input *in) {
 		update_text(app, held, down, in);
 	else
 		update_list(app, down, in);
+
+	/* Close waits for a save only until the text is back on screen. */
+	if (app->screen == SCREEN_EDIT)
+		app->closing = false;
 
 	/* Whatever is held when the screen changes must not also act on the new one.
 	   That may differ from this frame's input if the work took a while. */

@@ -746,6 +746,149 @@ static void enter_name(App *app, const char *name) {
 	press(app, BUTTON_START);
 }
 
+/* Closes the document in the editor, choosing an answer if it asks. */
+static void close_with(App *app, const char *answer) {
+	static const char *const answers[] = { "Cancel", "Save", "Discard changes" };
+	press_menu_key(app);
+	pick(app, "Close");
+	CHECK(app->screen == SCREEN_CONFIRM && app->task == TASK_CLOSE && list_is(app, answers, 3) && app->list.selected == 0);
+	pick(app, answer);
+}
+
+/* Close can save first, and carries on only if that worked. */
+static void test_close_and_save(void) {
+	App app;
+	app_init(&app);
+	char path[128];
+	write_file("close.txt", "old");
+	start_browsing(&app);
+	pick(&app, "Test card");
+
+	/* Cancel, or B, keeps the text open. */
+	pick(&app, "close.txt");
+	press(&app, BUTTON_X);
+	close_with(&app, "Cancel");
+	CHECK(app.screen == SCREEN_EDIT && app.editing && app.doc.modified && text_is(&app.doc, " old"));
+	press_menu_key(&app);
+	pick(&app, "Close");
+	press(&app, BUTTON_B);
+	CHECK(app.screen == SCREEN_EDIT && app.editing && app.doc.modified);
+
+	/* Save, then close. */
+	close_with(&app, "Save");
+	CHECK(app.screen == SCREEN_BROWSE && !app.editing && strcmp(app.folder, slot) == 0 && selected_is(&app, "close.txt"));
+	CHECK(file_is("close.txt", " old") && strcmp(app.message, "Saved") == 0 && text_is(&app.doc, "") && !app.path[0]);
+
+	/* A save that fails closes nothing, and neither does the next save. */
+	pick(&app, "close.txt");
+	press(&app, BUTTON_X);
+	undeletable = "close.txt";
+	close_with(&app, "Save");
+	CHECK(app.screen == SCREEN_EDIT && app.doc.modified && app.message && strstr(app.message, "Use Save as"));
+	undeletable = NULL;
+	press_menu_key(&app);
+	pick(&app, "Save");
+	CHECK(app.screen == SCREEN_EDIT && app.editing && !app.doc.modified && file_is("close.txt", "  old"));
+
+	/* The questions on the way: cancelling one drops the Close. */
+	press(&app, BUTTON_X);
+	write_file("close.txt", "changed by another");
+	close_with(&app, "Save");
+	CHECK(app.screen == SCREEN_CONFIRM && app.task == TASK_RESAVE);
+	pick(&app, "Cancel");
+	CHECK(app.screen == SCREEN_EDIT && app.doc.modified && file_is("close.txt", "changed by another"));
+	press_menu_key(&app);
+	pick(&app, "Save");
+	pick(&app, "Save anyway");
+	CHECK(app.screen == SCREEN_EDIT && app.editing && !app.doc.modified && file_is("close.txt", "   old"));
+	press(&app, BUTTON_X);
+	write_file("close.txt", "changed by another");
+	close_with(&app, "Save");
+	press(&app, BUTTON_B);
+	CHECK(app.screen == SCREEN_EDIT && app.doc.modified);
+	press_menu_key(&app);
+	pick(&app, "Save");
+	pick(&app, "Save anyway");
+	CHECK(app.screen == SCREEN_EDIT && !app.doc.modified && file_is("close.txt", "    old"));
+	press(&app, BUTTON_X);
+	write_file("close.txt", "changed by another");
+	close_with(&app, "Save");
+	pick(&app, "Save anyway");
+	CHECK(app.screen == SCREEN_BROWSE && !app.editing && file_is("close.txt", "     old"));
+
+	/* An untitled document is saved as, and then closed. */
+	press(&app, BUTTON_START);
+	pick(&app, "New document");
+	type(&app.doc, "new");
+	close_with(&app, "Save");
+	CHECK(app.screen == SCREEN_BROWSE && app.task == TASK_SAVE && app.editing);
+	pick(&app, "[Save in this folder]");
+	press_menu_key(&app); /* back, but still saving to close */
+	pick(&app, "[Save in this folder]");
+	enter_name(&app, "untitled.txt");
+	CHECK(app.screen == SCREEN_BROWSE && !app.editing && selected_is(&app, "untitled.txt") && file_is("untitled.txt", "new"));
+
+	/* Leaving Save as drops the Close, so a later save leaves the text open. */
+	press(&app, BUTTON_START);
+	pick(&app, "New document");
+	type(&app.doc, "later");
+	close_with(&app, "Save");
+	back_to_text(&app);
+	CHECK(app.doc.modified);
+	press_menu_key(&app);
+	pick(&app, "Save");
+	pick(&app, "Test card");
+	pick(&app, "[Save in this folder]");
+	enter_name(&app, "later.txt");
+	CHECK(app.screen == SCREEN_EDIT && app.editing && file_is("later.txt", "later"));
+
+	/* So does cancelling "That file already exists", or a failed save. */
+	press_menu_key(&app);
+	pick(&app, "Close");
+	press(&app, BUTTON_START);
+	pick(&app, "New document");
+	type(&app.doc, "mine");
+	close_with(&app, "Save");
+	pick(&app, "untitled.txt");
+	press(&app, BUTTON_START);
+	CHECK(app.screen == SCREEN_CONFIRM && app.task == TASK_SAVE);
+	pick(&app, "Cancel");
+	enter_name(&app, "mine.txt");
+	CHECK(app.screen == SCREEN_EDIT && app.editing && file_is("mine.txt", "mine") && file_is("untitled.txt", "new"));
+	press_menu_key(&app);
+	pick(&app, "Close");
+	press(&app, BUTTON_START);
+	pick(&app, "New document");
+	type(&app.doc, "again");
+	close_with(&app, "Save");
+	unreadable = "close.txt";
+	pick(&app, "close.txt");
+	press(&app, BUTTON_START);
+	unreadable = NULL;
+	CHECK(app.screen == SCREEN_NAME && app.message && strcmp(app.message, "The drive could not check that name") == 0);
+	enter_name(&app, "again.txt");
+	CHECK(app.screen == SCREEN_EDIT && app.editing && file_is("again.txt", "again") && file_is("close.txt", "     old"));
+
+	/* Replacing a file on the way still closes. */
+	press_menu_key(&app);
+	pick(&app, "Close");
+	press(&app, BUTTON_START);
+	pick(&app, "New document");
+	type(&app.doc, "replaced");
+	close_with(&app, "Save");
+	pick(&app, "untitled.txt");
+	press(&app, BUTTON_START);
+	pick(&app, "Replace it");
+	CHECK(app.screen == SCREEN_BROWSE && !app.editing && file_is("untitled.txt", "replaced") && selected_is(&app, "untitled.txt"));
+
+	static const char *const made[] = { "close.txt", "untitled.txt", "later.txt", "mine.txt", "again.txt" };
+	for (size_t i = 0; i < 5; i++) {
+		snprintf(path, sizeof path, "%s%s", card, made[i]);
+		CHECK(remove(path) == 0);
+	}
+	app_free(&app);
+}
+
 static void test_actions(void) {
 	App app;
 	app_init(&app);
@@ -2503,6 +2646,7 @@ int main(int argc, char **argv) {
 	test_stick();
 	test_files();
 	test_menus();
+	test_close_and_save();
 	test_folder_history();
 	test_actions();
 	test_delete();

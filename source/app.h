@@ -49,6 +49,7 @@ typedef struct App App;
 struct App {
 	Editor doc;
 	bool editing; /* a document is open, though Save as may be browsing */
+	bool closing; /* Close is waiting for the text to be saved */
 	char path[PATH_SIZE]; /* empty until the document has a file */
 	bool crlf;
 	off_t file_size; /* of the file when last opened or saved */
