@@ -2,7 +2,7 @@
 
 #include <fat.h>
 #include <gccore.h>
-#include <ogc/lwp_watchdog.h>
+#include <ogc/dvd.h>
 #include <ogc/mmce.h>
 #include <stdio.h>
 #include <string.h>
@@ -150,13 +150,30 @@ static bool holds(int place, const char *path) {
 	return !path[0] || strncmp(path, root, strlen(root)) == 0;
 }
 
-/* With nothing on the disc port, looking for a GC Loader takes 10 seconds or
-   more to fail. After that, only the user's own refresh looks again. An open
-   lid fails at once and is not remembered. */
-static bool no_loader;
+/* What the disc port answered when asked: a GC Loader, a FlippyDrive, or
+   neither. Asking can spin up an ordinary disc drive, and with nothing on the
+   port it takes 10 seconds to fail, so the answer is kept until the user
+   refreshes. The lid is not looked at: a GC Loader's own start-up still refuses
+   an open lid, so closing it and refreshing is enough. */
+static enum { NOT_ASKED, NEITHER, GC_LOADER, FLIPPYDRIVE } disc_port;
+
+static void ask_disc_port(void) {
+	static dvddrvinfo info ATTRIBUTE_ALIGN(32);
+	dvdcmdblk block;
+	DVD_Init();
+	DVD_Reset(DVD_RESETNONE);
+	disc_port = NEITHER;
+	if (DVD_Inquiry(&block, &info) < 0)
+		return;
+	/* The dates libogc2 and the FlippyDrive driver look for. */
+	if (info.rel_date == 0x20196c64)
+		disc_port = GC_LOADER;
+	else if (info.rel_date == 0x20220426)
+		disc_port = FLIPPYDRIVE;
+}
 
 void storage_look_again(void) {
-	no_loader = false;
+	disc_port = NOT_ASKED;
 }
 
 void storage_refresh(const char *path) {
@@ -171,14 +188,14 @@ void storage_refresh(const char *path) {
 		if (holds(i, path)) {
 			bool loader = interfaces[i - SHARED_COUNT][0] == &__io_gcode;
 			disconnect(i);
-			if (loader && no_loader && !path[0])
-				continue;
-			uint64_t start = gettime();
-			if (!connect(i) && loader && diff_sec(start, gettime()) >= 5)
-				no_loader = true;
+			if (loader && disc_port == NOT_ASKED)
+				ask_disc_port();
+			if (!loader || disc_port == GC_LOADER)
+				connect(i);
 		}
 	}
-	const char *version = path[0] ? NULL : flippydrive_connect();
+	/* The disc port was asked above, as an empty path holds dvd:/ too. */
+	const char *version = !path[0] && disc_port == FLIPPYDRIVE ? flippydrive_connect() : NULL;
 	if (version)
 		snprintf(flash_label, sizeof flash_label, "FlippyDrive internal flash (firmware %s)", version);
 }
