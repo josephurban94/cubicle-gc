@@ -160,7 +160,7 @@ static void draw_list_screen(const View *v, const App *app) {
 		                                       : "The text has unsaved changes");
 		break;
 	default:
-		strcpy(title, "Cubicle");
+		strcpy(title, "Cubicle " VERSION);
 	}
 
 	const char *help = app->screen == SCREEN_TAKEN ? "A Choose  B Stop pasting"
@@ -176,7 +176,9 @@ static void draw_list_screen(const View *v, const App *app) {
 	if (top < 0)
 		top = 0;
 
-	draw_bar(v, v->y, title, "");
+	/* Shown in the menus and here, so that a report can name the version. */
+	bool drives = app->screen == SCREEN_BROWSE && !app->folder[0];
+	draw_bar(v, v->y, title, drives ? "Cubicle " VERSION : "");
 	draw_rect(v->canvas, v->x, page_y, v->w, help_y - page_y, COLOR_PAGE);
 	for (int row = 0; row < rows && top + row < list->count; row++) {
 		const ListItem *item = &list->items[top + row];

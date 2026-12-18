@@ -9,6 +9,7 @@
 #include "keyboard.h"
 #include "list.h"
 
+#define VERSION "v0.1.0" /* the same as the release's tag */
 #define PATH_SIZE 768
 #define HISTORY_SIZE 32
 

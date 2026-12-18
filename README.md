@@ -1,7 +1,6 @@
 # Cubicle
 
-A small text editor for the Nintendo GameCube, made for original hardware and
-a standard controller.
+A simple text editor and file manager for the Nintendo Gamecube.
 
 ## Controls
 
