@@ -24,6 +24,7 @@ typedef struct {
 	uint8_t *block;
 	uint64_t cluster; /* the smallest amount of space a file can take */
 	uint64_t space;   /* needed on the drive */
+	long file_bits;   /* the largest file size it can hold, if above 0 */
 	uint64_t done, total;
 	int passes;       /* how many times every byte is read or written */
 	uint64_t reported; /* done when progress was last shown */
@@ -91,6 +92,9 @@ static bool measure(Job *j, bool is_dir) {
 		close(file);
 	if (!ok)
 		return stop(j, file < 0 && errno == EFBIG ? "This drive cannot read files over 4 GB" : "Could not read the original");
+	/* Otherwise FAT would only be found too small after a long copy. */
+	if (j->file_bits > 0 && j->file_bits < 64 && (uint64_t)st.st_size >> (j->file_bits - 1))
+		return stop(j, "This drive cannot hold files over 4 GB");
 	j->total += st.st_size;
 	j->space += (st.st_size + j->cluster - 1) / j->cluster * j->cluster;
 	return true;
@@ -225,6 +229,8 @@ static const char *run_copy(Job *j, const char *to, bool is_dir, bool replace) {
 	struct statvfs drive;
 	bool space_known = statvfs(folder, &drive) == 0 && drive.f_frsize > 0;
 	j->cluster = space_known ? drive.f_frsize : 1;
+	/* FAT holds files under 4 GB. FlippyDrive does not tell its limit: -1. */
+	j->file_bits = pathconf(folder, _PC_FILESIZEBITS);
 	if (!walk(j, is_dir, measure))
 		return j->error;
 	if (space_known && j->space / drive.f_frsize > drive.f_bavail)
@@ -251,7 +257,10 @@ static const char *run_copy(Job *j, const char *to, bool is_dir, bool replace) {
 		return NULL;
 
 	struct stat st;
-	if (stat(temporary, &st) == 0 && item_delete(temporary, is_dir) != NULL)
+	/* After a read error the copy may still be there. */
+	if (stat(temporary, &st) != 0)
+		return errno == ENOENT ? j->error : "Failed. A copy ending in ~ may remain";
+	if (item_delete(temporary, is_dir) != NULL)
 		return "Failed. An incomplete copy ending in ~ remains";
 	return j->error;
 }

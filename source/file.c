@@ -117,7 +117,7 @@ const char *temporary_name(const char *path, char name[FILE_PATH_SIZE]) {
 	for (int i = 1; i < 100; i++) {
 		struct stat st;
 		if (snprintf(name, FILE_PATH_SIZE, i == 1 ? "%.*s~" : "%.*s~%d", keep, path, i) >= FILE_PATH_SIZE)
-			break;
+			return "The path is too long";
 		if (stat(name, &st) == 0) {
 			/* Left by a power cut while renaming. Replacing path would free both. */
 			if (file_twins(path, name))
@@ -127,7 +127,7 @@ const char *temporary_name(const char *path, char name[FILE_PATH_SIZE]) {
 		/* After a read error the name may belong to a file that must be kept. */
 		return errno == ENOENT ? NULL : "The drive could not check the name with ~ added";
 	}
-	return "The path is too long";
+	return "Too many files ending in ~";
 }
 
 const char *file_save(const char *path, const Buffer *b, bool crlf) {

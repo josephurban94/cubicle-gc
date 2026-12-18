@@ -342,6 +342,16 @@ int __wrap_remove(const char *path) {
 	return __real_remove(path);
 }
 
+/* If set, every drive says its files can have only this many bits, as FAT's do. */
+static long file_bits;
+long __real_pathconf(const char *path, int name);
+
+long __wrap_pathconf(const char *path, int name) {
+	if (file_bits && name == _PC_FILESIZEBITS)
+		return file_bits;
+	return __real_pathconf(path, name);
+}
+
 static int refreshes;
 
 void storage_look_again(void) {
@@ -1923,6 +1933,78 @@ static void test_refresh_once(void) {
 	CHECK(remove(from) == 0 && remove(to) == 0);
 }
 
+/* Once checking starts, the copy cannot be looked up. */
+static bool hide_copy(void *context, bool checking, int percent) {
+	(void)percent;
+	if (checking)
+		unreadable = context;
+	return true;
+}
+
+/* Each failure says what it was and what may be left behind. */
+static void test_failure_messages(void) {
+	char path[FILE_PATH_SIZE], spare[160], to[160], name[FILE_PATH_SIZE];
+
+	/* Every spare name is taken. */
+	snprintf(path, sizeof path, "%smany.txt", slot);
+	FILE *f = fopen(path, "wb");
+	fputs("old", f);
+	fclose(f);
+	for (int i = 1; i < 100; i++) {
+		snprintf(spare, sizeof spare, i == 1 ? "%s~" : "%s~%d", path, i);
+		f = fopen(spare, "wb");
+		fclose(f);
+	}
+	Buffer b;
+	CHECK(buf_init(&b, 16) && buf_insert(&b, 0, "new", 3));
+	const char *error = file_save(path, &b, false);
+	CHECK(error && strcmp(error, "Too many files ending in ~") == 0 && file_is("many.txt", "old"));
+	buf_free(&b);
+	for (int i = 1; i < 100; i++) {
+		snprintf(spare, sizeof spare, i == 1 ? "%s~" : "%s~%d", path, i);
+		CHECK(remove(spare) == 0);
+	}
+	CHECK(remove(path) == 0);
+
+	/* No room for the ~. */
+	size_t len = snprintf(path, sizeof path, "%s", slot);
+	while (len + 2 < sizeof path)
+		len += snprintf(path + len, sizeof path - len, "a/");
+	path[sizeof path - 2] = 'a';
+	path[sizeof path - 1] = '\0';
+	error = temporary_name(path, name);
+	CHECK(error && strcmp(error, "The path is too long") == 0);
+
+	/* FAT holds files under 4 GB. Refused at once, before anything is read. */
+	snprintf(path, sizeof path, "%shuge.bin", slot);
+	snprintf(to, sizeof to, "%shuge copy.bin", slot);
+	f = fopen(path, "wb");
+	fclose(f);
+	file_bits = 33;
+	if (truncate(path, 1LL << 32) == 0) {
+		error = copy_item(path, to, false, false, always, NULL);
+		CHECK(error && strcmp(error, "This drive cannot hold files over 4 GB") == 0);
+		CHECK(!exists("huge copy.bin") && !exists("huge copy.bin~"));
+	} else {
+		puts("could not make a 4 GB sparse file: skipped");
+	}
+	CHECK(truncate(path, 4) == 0);
+	CHECK(copy_item(path, to, false, false, always, NULL) == NULL && exists("huge copy.bin"));
+	file_bits = 0;
+	CHECK(remove(to) == 0);
+
+	/* A failed copy that cannot be looked up may still be there. */
+	snprintf(to, sizeof to, "%sbad.bin", slot);
+	damage_next = "bad.bin~";
+	error = copy_item(path, to, false, false, hide_copy, "bad.bin~");
+	CHECK(!damage_next && unreadable);
+	unreadable = NULL;
+	CHECK(error && strcmp(error, "Failed. A copy ending in ~ may remain") == 0);
+	CHECK(!exists("bad.bin") && exists("bad.bin~"));
+	snprintf(spare, sizeof spare, "%sbad.bin~", slot);
+	CHECK(remove(spare) == 0 && remove(path) == 0);
+}
+
 /* Whatever can be typed and saved can be opened again. */
 static void test_size_limit(void) {
 	char path[128];
@@ -2327,6 +2409,7 @@ int main(int argc, char **argv) {
 	test_longest_names();
 	test_refresh_once();
 	test_twins();
+	test_failure_messages();
 	test_held_buttons_do_not_leak();
 	test_deflicker();
 	test_screens(argc > 1 ? argv[1] : NULL);
