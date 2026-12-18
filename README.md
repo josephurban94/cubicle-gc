@@ -49,6 +49,9 @@ replace either one. Copy the file somewhere else if you need it, then repair
 the card on a computer (chkdsk or fsck). This check does not work on
 FlippyDrive.
 
+Names ending in a dot or a space cannot be used, because the drive might find a
+different item, so rename them on a computer.
+
 Only plain text files can be opened, up to 4 MB. Windows line endings are kept.
 Characters outside plain English text appear as boxes but are saved unchanged.
 

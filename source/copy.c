@@ -197,6 +197,10 @@ static bool walk(Job *j, bool is_dir, bool (*action)(Job *, bool is_dir)) {
 			ok = stop(j, "A path is too long");
 			break;
 		}
+		if (name_is_unusable(inside.items[i].name)) {
+			ok = stop(j, INSIDE_UNUSABLE);
+			break;
+		}
 		sprintf(j->from + from_len, "/%s", inside.items[i].name);
 		sprintf(j->to + to_len, "/%s", inside.items[i].name);
 		ok = walk(j, inside.items[i].is_dir, action);

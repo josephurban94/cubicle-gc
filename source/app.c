@@ -14,6 +14,7 @@
 
 #define SAVE_HERE "[Save in this folder]"
 #define PAGE_STEP 10
+#define UNUSABLE_NAME "A name ending in a dot or space cannot be used here"
 
 enum { MENU_OPEN, MENU_SAVE, MENU_SAVE_AS, MENU_NEW, MENU_SHAPE, MENU_EXIT };
 
@@ -195,6 +196,10 @@ static void show_actions(App *app) {
 		return;
 	}
 	bool on_item = app->list.count && !(app->task == TASK_SAVE && app->list.selected == 0);
+	if (on_item && name_is_unusable(app->list.items[app->list.selected].name)) {
+		app->message = UNUSABLE_NAME;
+		return;
+	}
 	snprintf(app->target, sizeof app->target, "%s", on_item ? app->list.items[app->list.selected].name : "");
 	app->target_pos = app->list.selected;
 	char path[PATH_SIZE];
@@ -378,6 +383,10 @@ static bool typed_path(App *app, char path[PATH_SIZE]) {
 		path[folder_len + i] = c;
 	}
 	path[folder_len + len] = '\0';
+	if (name_is_unusable(path + folder_len)) {
+		app->message = "Names cannot end in a dot or a space";
+		return false;
+	}
 	return true;
 }
 
@@ -499,7 +508,9 @@ static void choose_in_browser(App *app) {
 		return;
 	}
 	char path[PATH_SIZE];
-	if (snprintf(path, sizeof path, "%s%s%s", app->folder, item->name, item->is_dir ? "/" : "") >= PATH_SIZE) {
+	if (name_is_unusable(item->name)) {
+		app->message = UNUSABLE_NAME;
+	} else if (snprintf(path, sizeof path, "%s%s%s", app->folder, item->name, item->is_dir ? "/" : "") >= PATH_SIZE) {
 		app->message = "The path is too long";
 	} else if (item->is_dir) {
 		visit(app, path);

@@ -85,3 +85,8 @@ bool list_add_folder(List *l, const char *path, bool *complete) {
 		qsort(l->items + first, l->count - first, sizeof *l->items, compare);
 	return true;
 }
+
+bool name_is_unusable(const char *name) {
+	size_t len = strlen(name);
+	return len && (name[len - 1] == '.' || name[len - 1] == ' ');
+}

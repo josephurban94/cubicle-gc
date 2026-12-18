@@ -192,7 +192,9 @@ static const char *merge(App *app, const char *from) {
 		error = "Not enough memory";
 	next_item_done(app);
 	for (int i = inside.count - 1; i >= 0 && !error; i--) {
-		if (snprintf(path, sizeof path, "%s/%s", folder, inside.items[i].name) >= PATH_SIZE)
+		if (name_is_unusable(inside.items[i].name))
+			error = INSIDE_UNUSABLE;
+		else if (snprintf(path, sizeof path, "%s/%s", folder, inside.items[i].name) >= PATH_SIZE)
 			error = "A path is too long";
 		else if (!list_add(&app->paste_items, path, inside.items[i].is_dir))
 			error = "Not enough memory";

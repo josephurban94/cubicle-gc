@@ -1931,6 +1931,97 @@ static void test_unreadable_names(void) {
 	app_free(&app);
 }
 
+/* The card's library looks up "a." as "a", so such names are never used. */
+static void test_trailing_dots(void) {
+	App app;
+	app_init(&app);
+	app.redraw = copy_redraw;
+	stop_at_percent = 101;
+	make_dir("dots");
+	make_dir("dots/d.");
+	make_dir("dots/src");
+	make_dir("dots/to");
+	write_file("dots/a", "real a");
+	write_file("dots/a.", "dotted");
+	write_file("dots/src/b.", "dotted b");
+	write_file("dots/src/ok.txt", "ok");
+	press_menu_key(&app);
+	pick(&app, "Open");
+	pick(&app, "Test card");
+	pick(&app, "dots");
+
+	/* Typed names. */
+	static const char *const bad[] = { "c.", "c " };
+	static const char *const actions[] = { "New file", "New folder", "Rename" };
+	for (int i = 0; i < 2; i++) {
+		for (int k = 0; k < 3; k++) {
+			select_item(&app, "a");
+			press(&app, BUTTON_X);
+			pick(&app, actions[k]);
+			enter_name(&app, bad[i]);
+			CHECK(app.screen == SCREEN_NAME && app.message && strstr(app.message, "end in a dot"));
+			CHECK(!exists("dots/c") && !exists("dots/c.") && !exists("dots/c ") && file_is("dots/a", "real a"));
+			press_menu_key(&app);
+		}
+	}
+
+	/* Listed names: nothing opens, and no actions are offered. */
+	pick(&app, "a.");
+	CHECK(app.screen == SCREEN_BROWSE && app.message && strstr(app.message, "dot") && !app.path[0]);
+	press(&app, BUTTON_X);
+	CHECK(app.screen == SCREEN_BROWSE && app.message && strstr(app.message, "dot"));
+	pick(&app, "d.");
+	CHECK(app.screen == SCREEN_BROWSE && app.message && strstr(app.message, "dot") && selected_is(&app, "d."));
+	CHECK(file_is("dots/a", "real a") && file_is("dots/a.", "dotted"));
+
+	/* A folder holding such a name is not copied, moved or merged. */
+	copy_from(&app, "src");
+	pick(&app, "to");
+	paste_copied(&app, "src");
+	CHECK(app.screen == SCREEN_BROWSE && app.message && strstr(app.message, "ending in a dot"));
+	CHECK(!exists("dots/to/src") && !exists("dots/to/src~"));
+	make_dir("dots/to/src");
+	paste_copied(&app, "src");
+	pick(&app, "Merge the folders");
+	CHECK(app.screen == SCREEN_BROWSE && app.message && strstr(app.message, "ending in a dot"));
+	CHECK(!exists("dots/to/src/ok.txt") && !exists("dots/to/src/b."));
+	press(&app, BUTTON_B);
+	select_item(&app, "src");
+	press(&app, BUTTON_X);
+	pick(&app, "Cut");
+	pick(&app, "to");
+	pick(&app, "src");
+	paste_copied(&app, "src");
+	CHECK(app.screen == SCREEN_BROWSE && app.message && strstr(app.message, "ending in a dot"));
+	CHECK(file_is("dots/src/b.", "dotted b") && file_is("dots/src/ok.txt", "ok") && !exists("dots/to/src/src"));
+
+	/* Saving: neither a typed name nor a listed one. */
+	for (int i = 0; i < 10 && app.screen == SCREEN_BROWSE; i++)
+		press(&app, BUTTON_B);
+	press_menu_key(&app);
+	pick(&app, "Save as");
+	pick(&app, "Test card");
+	pick(&app, "dots");
+	pick(&app, "[Save in this folder]");
+	for (int i = 0; i < 2; i++) {
+		enter_name(&app, bad[i]);
+		CHECK(app.screen == SCREEN_NAME && app.message && strstr(app.message, "end in a dot"));
+		CHECK(!exists("dots/c") && !exists("dots/c.") && !exists("dots/c "));
+	}
+	press_menu_key(&app);
+	pick(&app, "a.");
+	CHECK(app.screen == SCREEN_BROWSE && app.message && strstr(app.message, "dot"));
+	CHECK(file_is("dots/a", "real a") && file_is("dots/a.", "dotted"));
+
+	static const char *const created[] = { "a", "a.", "d.", "src/b.", "src/ok.txt", "src", "to/src", "to", "" };
+	for (size_t i = 0; i < sizeof created / sizeof created[0]; i++) {
+		char path[160];
+		snprintf(path, sizeof path, "%sdots/%s", card, created[i]);
+		CHECK(remove(path) == 0);
+	}
+	app_free(&app);
+}
+
 static void test_held_buttons_do_not_leak(void) {
 	App app;
 	app_init(&app);
@@ -2079,6 +2170,7 @@ int main(int argc, char **argv) {
 	test_only_text_opens();
 	test_swapping_cards();
 	test_unreadable_names();
+	test_trailing_dots();
 	test_read_only_file();
 	test_size_limit();
 	test_longest_names();
