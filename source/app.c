@@ -558,6 +558,7 @@ static void choose(App *app) {
 		case ACTION_COPY:
 		case ACTION_CUT:
 			app->clipboard_cut = app->actions[app->list.selected] == ACTION_CUT;
+			app->clipboard_stat = app->target_stat;
 			if (!target_path(app, app->clipboard))
 				app->clipboard[0] = '\0';
 			leave_actions(app);

@@ -71,6 +71,7 @@ struct App {
 
 	char clipboard[PATH_SIZE]; /* what Paste will copy or move; may be empty */
 	bool clipboard_cut;
+	struct stat clipboard_stat; /* to notice a swapped card before pasting */
 	char progress[96];
 
 	/* Pasting. Paths in the list are relative to both folders or files, and the

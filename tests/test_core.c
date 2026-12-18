@@ -1247,6 +1247,7 @@ static void test_taken_names(void) {
 
 	/* Merging into a folder of the same name inside itself would never end. */
 	make_dir("new/new");
+	copy_from(&app, "new"); /* adding to it changed its date */
 	pick(&app, "new");
 	paste_copied(&app, "new");
 	CHECK(app.screen == SCREEN_BROWSE && strstr(app.message, "itself"));
@@ -1742,6 +1743,71 @@ static void test_swapping_cards(void) {
 	next_card = card;
 	storage_refresh("");
 	CHECK(remove(path) == 0);
+	app_free(&app);
+}
+
+/* Copy and Cut remember the item, not only its path. */
+static void test_paste_from_swapped_card(void) {
+	App app;
+	app_init(&app);
+	app.redraw = copy_redraw;
+	stop_at_percent = 101;
+	char path[128], text[32] = "";
+	make_dir("clip");
+	make_dir("clip/to");
+	write_file("clip/note.txt", "mine");
+	snprintf(path, sizeof path, "%sclip", other_card);
+	CHECK(mkdir(path, 0755) == 0);
+	snprintf(path, sizeof path, "%sclip/to", other_card);
+	CHECK(mkdir(path, 0755) == 0);
+	snprintf(path, sizeof path, "%sclip/note.txt", other_card);
+	FILE *f = fopen(path, "wb");
+	fputs("from the other card", f);
+	fclose(f);
+
+	press_menu_key(&app);
+	pick(&app, "Open");
+	pick(&app, "Test card");
+	pick(&app, "clip");
+	for (int cut = 0; cut < 2; cut++) {
+		if (cut)
+			cut_from(&app, "note.txt");
+		else
+			copy_from(&app, "note.txt");
+		pick(&app, "to");
+		next_card = other_card;
+		paste_copied(&app, "note.txt");
+		CHECK(app.screen == SCREEN_BROWSE && app.list.count == 0 && app.clipboard[0]);
+		CHECK(app.message && strcmp(app.message, "The card has changed, so nothing was pasted") == 0);
+		f = fopen(path, "rb");
+		CHECK(f && fgets(text, sizeof text, f) && strcmp(text, "from the other card") == 0);
+		fclose(f);
+		next_card = card;
+		press(&app, BUTTON_Y);
+		press(&app, BUTTON_B);
+	}
+
+	/* With the right card back, the cut file moves. */
+	pick(&app, "to");
+	paste_copied(&app, "note.txt");
+	CHECK(strcmp(app.message, "Moved and checked") == 0);
+	CHECK(file_is("clip/to/note.txt", "mine") && !exists("clip/note.txt"));
+
+	/* Renaming what was copied does not change what it is. */
+	copy_from(&app, "note.txt");
+	press(&app, BUTTON_X);
+	pick(&app, "Rename");
+	enter_name(&app, "renamed.txt");
+	press(&app, BUTTON_B);
+	paste_copied(&app, "renamed.txt");
+	CHECK(strcmp(app.message, "Copied and checked") == 0 && file_is("clip/renamed.txt", "mine"));
+
+	snprintf(path, sizeof path, "%sclip", card);
+	CHECK(item_delete(path, true) == NULL);
+	snprintf(path, sizeof path, "%sclip", other_card);
+	CHECK(item_delete(path, true) == NULL);
+	next_card = card;
+	storage_refresh("");
 	app_free(&app);
 }
 
@@ -2252,6 +2318,7 @@ int main(int argc, char **argv) {
 	test_move_between_drives();
 	test_only_text_opens();
 	test_swapping_cards();
+	test_paste_from_swapped_card();
 	test_unreadable_names();
 	test_too_deep();
 	test_trailing_dots();

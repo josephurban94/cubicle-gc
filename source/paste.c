@@ -99,7 +99,10 @@ static void finish_paste(App *app, const char *error) {
 		unfinished = delete_originals(app);
 	forget_originals(app);
 	struct stat st;
-	if (app->cut && app->pasted && stat(app->clipboard, &st) != 0)
+	/* What is left after a partial move may be pasted again. */
+	if (app->cut && app->pasted && stat(app->clipboard, &st) == 0)
+		app->clipboard_stat = st;
+	else if (app->cut && app->pasted)
 		app->clipboard[0] = '\0';
 
 	browse(app, app->task);
@@ -285,6 +288,8 @@ void paste_start(App *app) {
 	storage_refresh(app->paste_from);
 	if (stat(app->paste_from, &st) != 0)
 		finish_paste(app, "What you copied is no longer there");
+	else if (!same_item(&st, &app->clipboard_stat))
+		finish_paste(app, "The card has changed, so nothing was pasted");
 	else if (snprintf(app->paste_to, PATH_SIZE, "%s%s", app->folder, path_name(app->clipboard)) >= PATH_SIZE)
 		finish_paste(app, "The path is too long");
 	else if (!list_add(&app->paste_items, "", S_ISDIR(st.st_mode)))
