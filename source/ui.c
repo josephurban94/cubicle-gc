@@ -118,7 +118,8 @@ static void draw_text_screen(const View *v, App *app, bool cursor_on) {
 		         : app->naming == NAME_NEW_FOLDER ? "New folder"
 		         : app->naming == NAME_PASTE ? "Paste" : "Save", folder);
 	} else {
-		snprintf(title, sizeof title, "%s%s", app->path[0] ? path_name(app->path) : "Untitled", app->doc.modified ? " *" : "");
+		/* The whole path, so files with the same name in different folders differ. */
+		snprintf(title, sizeof title, "%s%s", app->path[0] ? app->path : "Untitled", app->doc.modified ? " *" : "");
 		snprintf(position, sizeof position, "%u:%u", (unsigned)ed_line(ed) + 1, (unsigned)ed_column(ed) + 1);
 	}
 	const char *help = naming ? "Type a name, then press Start   Menu: go back"
