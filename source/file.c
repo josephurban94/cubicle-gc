@@ -174,7 +174,15 @@ const char *file_create(const char *path) {
 }
 
 const char *folder_create(const char *path) {
-	return mkdir(path, 0777) == 0 ? NULL : explain("Could not create the folder");
+	if (mkdir(path, 0777) != 0)
+		return explain("Could not create the folder");
+	/* exFAT follows only 10 folders deep, and deeper ones cannot be opened. */
+	struct stat st;
+	if (stat(path, &st) != 0) {
+		rmdir(path);
+		return "This folder is too deep for this drive";
+	}
+	return NULL;
 }
 
 const char *item_rename(const char *from, const char *to) {

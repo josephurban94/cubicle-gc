@@ -313,9 +313,15 @@ static void damage(void) {
 /* Looking up a path that contains this gives a read error. The linker sends
    every stat() here. */
 static const char *unreadable;
+/* The same, but only once the path exists, like a folder too deep for exFAT. */
+static const char *too_deep;
 int __real_stat(const char *path, struct stat *st);
 
 int __wrap_stat(const char *path, struct stat *st) {
+	if (too_deep && strstr(path, too_deep) && access(path, F_OK) == 0) {
+		errno = ENOMEM;
+		return -1;
+	}
 	if (unreadable && strstr(path, unreadable)) {
 		errno = EIO;
 		return -1;
@@ -1856,6 +1862,30 @@ static void test_read_only_file(void) {
 	app_free(&app);
 }
 
+static void test_too_deep(void) {
+	App app;
+	app_init(&app);
+	press_menu_key(&app);
+	pick(&app, "Open");
+	pick(&app, "Test card");
+
+	/* A folder that cannot be looked up once made is taken away again. */
+	press(&app, BUTTON_X);
+	pick(&app, "New folder");
+	too_deep = "deep";
+	enter_name(&app, "deep");
+	too_deep = NULL;
+	CHECK(app.screen == SCREEN_NAME && app.message && strcmp(app.message, "This folder is too deep for this drive") == 0);
+	CHECK(!exists("deep"));
+
+	enter_name(&app, "shallow");
+	CHECK(app.screen == SCREEN_BROWSE && selected_is(&app, "shallow") && exists("shallow"));
+	char path[160];
+	snprintf(path, sizeof path, "%sshallow", card);
+	CHECK(rmdir(path) == 0);
+	app_free(&app);
+}
+
 /* A name that could not be looked up may be taken, so nothing is written to it. */
 static void test_unreadable_names(void) {
 	App app;
@@ -2170,6 +2200,7 @@ int main(int argc, char **argv) {
 	test_only_text_opens();
 	test_swapping_cards();
 	test_unreadable_names();
+	test_too_deep();
 	test_trailing_dots();
 	test_read_only_file();
 	test_size_limit();

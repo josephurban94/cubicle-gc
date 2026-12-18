@@ -28,7 +28,8 @@ Dolphin. SD adapters in both Slot A and Serial Port 1 cannot be used together:
 remove the one in Slot A to use Serial Port 1. Cards can be FAT16, FAT32 or
 exFAT. FlippyDrive's SD card and internal flash appear as two drives, and the
 list shows its firmware version. The internal flash cannot create or rename
-folders, or copy files over 1 MB within itself.
+folders, or copy files over 1 MB within itself. On exFAT cards, folders more
+than 10 levels deep cannot be used.
 
 When you save, the new file is read back from the drive and checked before the
 old one is removed.
