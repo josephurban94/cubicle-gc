@@ -421,6 +421,20 @@ static void press_menu_key(App *app) {
 	press(app, BUTTON_A);
 }
 
+/* Closes the empty document the program starts with, for the list of drives. */
+static void start_browsing(App *app) {
+	press_menu_key(app);
+	pick(app, "Close");
+	CHECK(app->screen == SCREEN_BROWSE && !app->folder[0] && !app->editing);
+}
+
+/* Goes back from choosing where to save to the text. */
+static void back_to_text(App *app) {
+	for (int i = 0; i < 10 && app->screen == SCREEN_BROWSE; i++)
+		press(app, BUTTON_B);
+	CHECK(app->screen == SCREEN_EDIT);
+}
+
 static void test_files(void) {
 	App app;
 	CHECK(app_init(&app));
@@ -431,9 +445,7 @@ static void test_files(void) {
 	mkdir(folder, 0755);
 
 	/* Open, edit and save a Windows file. */
-	press_menu_key(&app);
-	CHECK(app.screen == SCREEN_MENU);
-	pick(&app, "Open");
+	start_browsing(&app);
 	CHECK(app.screen == SCREEN_BROWSE && app.list.count == 1);
 	pick(&app, "Test card");
 	CHECK(app.list.count == 3 && app.list.items[0].is_dir);
@@ -450,18 +462,22 @@ static void test_files(void) {
 	/* Unsaved changes are kept unless the user agrees. */
 	press(&app, BUTTON_X);
 	press_menu_key(&app);
-	pick(&app, "New");
+	pick(&app, "Close");
 	CHECK(app.screen == SCREEN_CONFIRM);
 	press(&app, BUTTON_A); /* Cancel is first */
 	CHECK(app.screen == SCREEN_EDIT && text_is(&app.doc, "  one\ntwo\n"));
 	press_menu_key(&app);
-	pick(&app, "Exit");
+	pick(&app, "Close");
 	press(&app, BUTTON_B);
-	CHECK(!app.quit && app.screen == SCREEN_EDIT);
+	CHECK(app.editing && app.screen == SCREEN_EDIT && text_is(&app.doc, "  one\ntwo\n"));
 	press_menu_key(&app);
-	pick(&app, "New");
+	pick(&app, "Close");
 	pick(&app, "Discard changes");
-	CHECK(text_is(&app.doc, "") && !app.path[0] && !app.crlf);
+	CHECK(app.screen == SCREEN_BROWSE && text_is(&app.doc, "") && !app.path[0] && !app.crlf);
+	CHECK(file_is("notes.txt", " one\r\ntwo\r\n"));
+	press(&app, BUTTON_START);
+	pick(&app, "New document");
+	CHECK(app.screen == SCREEN_EDIT && text_is(&app.doc, "") && !app.path[0] && !app.crlf);
 
 	/* Save a new file in a subfolder. */
 	type(&app.doc, "hi\n");
@@ -496,7 +512,7 @@ static void test_files(void) {
 
 	/* Backing out: folder, devices, editor. */
 	press_menu_key(&app);
-	pick(&app, "Open");
+	pick(&app, "Save as");
 	for (int i = 0; i < 10 && app.folder[0]; i++)
 		press(&app, BUTTON_B);
 	CHECK(app.screen == SCREEN_BROWSE && !app.folder[0]);
@@ -552,6 +568,77 @@ static bool selected_is(const App *app, const char *name) {
 	return app->list.count && strcmp(app->list.items[app->list.selected].name, name) == 0;
 }
 
+static bool list_is(const App *app, const char *const *names, int count) {
+	if (app->list.count != count)
+		return false;
+	for (int i = 0; i < count; i++)
+		if (strcmp(app->list.items[i].name, names[i]) != 0)
+			return false;
+	return true;
+}
+
+/* Each menu offers only what makes sense where it is opened. */
+static void test_menus(void) {
+	App app;
+	app_init(&app);
+	static const char *const editing[] = { "Save", "Save as", "Close", "Aspect ratio: 4:3" };
+	static const char *const browsing[] = { "New document", "Aspect ratio: 16:9", "Exit" };
+	write_file("menus.txt", "kept");
+
+	press_menu_key(&app);
+	CHECK(app.screen == SCREEN_MENU && list_is(&app, editing, 4));
+	pick(&app, "Aspect ratio: 4:3");
+	CHECK(app.wide && app.screen == SCREEN_MENU && selected_is(&app, "Aspect ratio: 16:9"));
+	press(&app, BUTTON_B);
+	CHECK(app.screen == SCREEN_EDIT);
+
+	/* Closing an untitled document goes wherever the browser was. B stays there. */
+	press_menu_key(&app);
+	pick(&app, "Close");
+	CHECK(app.screen == SCREEN_BROWSE && !app.folder[0] && !app.editing && app.task == TASK_OPEN);
+	press(&app, BUTTON_B);
+	CHECK(app.screen == SCREEN_BROWSE && !app.folder[0]);
+	pick(&app, "Test card");
+	select_item(&app, "menus.txt");
+	press(&app, BUTTON_START);
+	CHECK(app.screen == SCREEN_MENU && list_is(&app, browsing, 3));
+	press(&app, BUTTON_B);
+	CHECK(app.screen == SCREEN_BROWSE && strcmp(app.folder, slot) == 0 && selected_is(&app, "menus.txt"));
+	press(&app, BUTTON_START);
+	pick(&app, "New document");
+	CHECK(app.screen == SCREEN_EDIT && app.editing && text_is(&app.doc, "") && !app.path[0]);
+	press_menu_key(&app);
+	pick(&app, "Close");
+	CHECK(app.screen == SCREEN_BROWSE && strcmp(app.folder, slot) == 0);
+
+	/* Closing a file goes to its folder and keeps nothing of it. */
+	pick(&app, "menus.txt");
+	press(&app, BUTTON_X);
+	CHECK(app.screen == SCREEN_EDIT && text_is(&app.doc, " kept"));
+	press_menu_key(&app);
+	pick(&app, "Save as");
+	press(&app, BUTTON_START); /* no menu while choosing where to save */
+	CHECK(app.screen == SCREEN_BROWSE && app.task == TASK_SAVE);
+	press(&app, BUTTON_B);
+	press(&app, BUTTON_B);
+	CHECK(app.screen == SCREEN_EDIT && app.doc.modified);
+	press_menu_key(&app);
+	pick(&app, "Close");
+	CHECK(app.screen == SCREEN_CONFIRM && app.task == TASK_CLOSE);
+	pick(&app, "Discard changes");
+	CHECK(app.screen == SCREEN_BROWSE && strcmp(app.folder, slot) == 0 && selected_is(&app, "menus.txt"));
+	CHECK(!app.editing && !app.path[0] && !app.doc.modified && text_is(&app.doc, "") && file_is("menus.txt", "kept"));
+	press(&app, BUTTON_B);
+	press(&app, BUTTON_START);
+	pick(&app, "Exit");
+	CHECK(app.quit);
+
+	char path[128];
+	snprintf(path, sizeof path, "%smenus.txt", card);
+	CHECK(remove(path) == 0);
+	app_free(&app);
+}
+
 static void test_folder_history(void) {
 	App app;
 	app_init(&app);
@@ -562,8 +649,7 @@ static void test_folder_history(void) {
 	snprintf(real, sizeof real, "%sgames/deep", card);
 	mkdir(real, 0755);
 
-	press_menu_key(&app);
-	pick(&app, "Open");
+	start_browsing(&app);
 	press(&app, BUTTON_L); /* nowhere to go yet */
 	press(&app, BUTTON_R);
 	CHECK(app.screen == SCREEN_BROWSE && !app.folder[0]);
@@ -593,14 +679,16 @@ static void test_folder_history(void) {
 	press(&app, BUTTON_L);
 	CHECK(strcmp(app.folder, deep) == 0);
 
-	/* History survives closing the browser, and a folder that has gone. */
+	/* History survives leaving the browser, and a folder that has gone. */
 	press(&app, BUTTON_L);
 	press(&app, BUTTON_L);
 	press(&app, BUTTON_L);
-	press(&app, BUTTON_B);
+	press(&app, BUTTON_START);
+	pick(&app, "New document");
 	CHECK(app.screen == SCREEN_EDIT);
 	press_menu_key(&app);
-	pick(&app, "Open");
+	pick(&app, "Close");
+	CHECK(app.screen == SCREEN_BROWSE && !app.folder[0]);
 	press(&app, BUTTON_R);
 	press(&app, BUTTON_R);
 	CHECK(remove(real) == 0);
@@ -639,10 +727,10 @@ static void test_folder_history(void) {
 	app_update(&app, &(Input){ .cursor = DIR_UP });
 	app_update(&app, &(Input){ 0 });
 	CHECK(app.list.selected == 0);
-	for (int i = 0; i < 3; i++) /* the drive, the devices, the editor */
+	for (int i = 0; i < 3; i++) /* the drive, the devices, then nowhere */
 		press(&app, BUTTON_B);
-	CHECK(app.screen == SCREEN_EDIT);
-	press_menu_key(&app);
+	CHECK(app.screen == SCREEN_BROWSE && !app.folder[0]);
+	press(&app, BUTTON_START);
 	press(&app, BUTTON_R);
 	CHECK(app.screen == SCREEN_MENU && app.list.selected == 0);
 	app_free(&app);
@@ -665,8 +753,7 @@ static void test_actions(void) {
 	write_file("todo.txt", "milk");
 	write_file("other.txt", "other");
 
-	press_menu_key(&app);
-	pick(&app, "Open");
+	start_browsing(&app);
 	press(&app, BUTTON_X); /* there is nothing to do among the drives */
 	CHECK(app.screen == SCREEN_BROWSE && app.message);
 	pick(&app, "Test card");
@@ -725,7 +812,7 @@ static void test_actions(void) {
 	pick(&app, "lists");
 	pick(&app, "a.txt");
 	press_menu_key(&app);
-	pick(&app, "Open");
+	pick(&app, "Save as");
 	press(&app, BUTTON_B);
 	CHECK(selected_is(&app, "lists"));
 	press(&app, BUTTON_X);
@@ -734,7 +821,7 @@ static void test_actions(void) {
 	snprintf(path, sizeof path, "%snotes/a.txt", slot);
 	CHECK(selected_is(&app, "notes") && strcmp(app.path, path) == 0);
 	press(&app, BUTTON_L);
-	CHECK(selected_is(&app, "a.txt"));
+	CHECK(strncmp(app.folder, path, strlen(app.folder)) == 0 && app.list.count == 2 && strcmp(app.list.items[1].name, "a.txt") == 0);
 	press(&app, BUTTON_B);
 	press(&app, BUTTON_B);
 	press(&app, BUTTON_B);
@@ -798,8 +885,7 @@ static void test_delete(void) {
 	write_file("open.txt", "only copy");
 
 	/* Cancel comes first, so pressing A too often is harmless. */
-	press_menu_key(&app);
-	pick(&app, "Open");
+	start_browsing(&app);
 	pick(&app, "Test card");
 	select_item(&app, "old");
 	press(&app, BUTTON_X);
@@ -840,43 +926,42 @@ static void test_delete(void) {
 	pick(&app, "open.txt");
 	CHECK(!app.doc.modified);
 	press_menu_key(&app);
-	pick(&app, "Open");
+	pick(&app, "Save as");
 	select_item(&app, "open.txt");
 	press(&app, BUTTON_X);
 	pick(&app, "Delete");
 	pick(&app, "Delete");
 	CHECK(!exists("open.txt") && app.doc.modified && text_is(&app.doc, "only copy"));
 
-	/* So opening another file asks first. Cancel goes back to the text. */
+	/* So closing it asks first. Cancel goes back to the text. */
 	write_file("another.txt", "another");
 	write_file("binary.txt", "");
 	snprintf(path, sizeof path, "%sbinary.txt", card);
 	FILE *binary = fopen(path, "wb");
 	fputc(0, binary);
 	fclose(binary);
-	press(&app, BUTTON_Y);
-	pick(&app, "another.txt");
+	back_to_text(&app);
+	press_menu_key(&app);
+	pick(&app, "Close");
 	CHECK(app.screen == SCREEN_CONFIRM && text_is(&app.doc, "only copy"));
 	press(&app, BUTTON_A);
 	CHECK(app.screen == SCREEN_EDIT && app.doc.modified && text_is(&app.doc, "only copy"));
 
-	/* Looking at files does not ask. If one cannot be opened, the text stays. */
+	/* A file that cannot be opened leaves the browser where it was. */
 	press_menu_key(&app);
-	pick(&app, "Open");
-	CHECK(app.screen == SCREEN_BROWSE);
+	pick(&app, "Close");
+	pick(&app, "Discard changes");
+	CHECK(app.screen == SCREEN_BROWSE && strcmp(app.folder, slot) == 0);
 	pick(&app, "binary.txt");
-	pick(&app, "Discard changes");
-	CHECK(app.screen == SCREEN_BROWSE && app.message && selected_is(&app, "binary.txt"));
-	CHECK(app.doc.modified && text_is(&app.doc, "only copy"));
+	CHECK(app.screen == SCREEN_BROWSE && app.message && selected_is(&app, "binary.txt") && !app.editing);
 	pick(&app, "another.txt");
-	pick(&app, "Discard changes");
 	CHECK(app.screen == SCREEN_EDIT && !app.doc.modified && text_is(&app.doc, "another"));
 	CHECK(strcmp(path_name(app.path), "another.txt") == 0);
 	remove(path);
 	snprintf(path, sizeof path, "%sanother.txt", card);
 	remove(path);
 	press_menu_key(&app);
-	pick(&app, "Open");
+	pick(&app, "Close");
 
 	/* A folder that cannot be emptied is reported. */
 	snprintf(path, sizeof path, "%sstuck", card);
@@ -984,8 +1069,7 @@ static void test_copy(void) {
 	fwrite(big, 1, big_size, f);
 	fclose(f);
 
-	press_menu_key(&app);
-	pick(&app, "Open");
+	start_browsing(&app);
 	pick(&app, "Test card");
 	press(&app, BUTTON_X);
 	for (int i = 0; i < app.list.count; i++)
@@ -1142,8 +1226,7 @@ static void test_taken_names(void) {
 	write_file("new/sub/4.txt", "new 4");
 	write_file("new/extra/5.txt", "new 5");
 	write_file("new/clash", "a file here, a folder there");
-	press_menu_key(&app);
-	pick(&app, "Open");
+	start_browsing(&app);
 
 	/* Skip the whole folder, or stop: nothing changes. */
 	make_overlap(&app);
@@ -1311,8 +1394,7 @@ static void test_no_overwrite_above(void) {
 	make_dir("x/x");
 	write_file("x/x/f.txt", "inner");
 	write_file("x/f.txt", "outer");
-	press_menu_key(&app);
-	pick(&app, "Open");
+	start_browsing(&app);
 	for (int i = 0; i < 5 && app.folder[0]; i++)
 		press(&app, BUTTON_B);
 	pick(&app, "Test card");
@@ -1406,12 +1488,11 @@ static void test_move_within_drive(void) {
 	write_file("note.txt", "note");
 
 	/* The open document follows a moved file. */
-	press_menu_key(&app);
-	pick(&app, "Open");
+	start_browsing(&app);
 	pick(&app, "Test card");
 	pick(&app, "note.txt");
 	press_menu_key(&app);
-	pick(&app, "Open");
+	pick(&app, "Save as");
 	cut_from(&app, "note.txt");
 	CHECK(exists("note.txt"));
 	pick(&app, "box");
@@ -1463,11 +1544,14 @@ static void test_move_within_drive(void) {
 		write_file("box/note.txt", "old");
 		write_file("note.txt", "new");
 		same_time("box/note.txt", "note.txt");
+		back_to_text(&app);
+		press_menu_key(&app);
+		pick(&app, "Close");
 		go_to_drive(&app, "Test card");
 		pick(&app, "box");
 		pick(&app, "note.txt");
 		press_menu_key(&app);
-		pick(&app, "Open");
+		pick(&app, "Save as");
 		go_to_drive(&app, "Test card");
 		(cut ? cut_from : copy_from)(&app, "note.txt");
 		pick(&app, "box");
@@ -1480,17 +1564,16 @@ static void test_move_within_drive(void) {
 		pick(&app, "Overwrite");
 		CHECK(file_is("box/note.txt", "new") && app.doc.modified && text_is(&app.doc, "old"));
 		same_time("box/note.txt", "box/note.txt");
-		app.screen = SCREEN_EDIT;
-		press(&app, 0);
+		back_to_text(&app);
 		press_menu_key(&app);
 		pick(&app, "Save");
 		CHECK(app.screen == SCREEN_CONFIRM && file_is("box/note.txt", "new"));
 		press(&app, BUTTON_A);
 		CHECK(app.screen == SCREEN_EDIT && app.doc.modified);
 		app.doc.modified = false;
-		press_menu_key(&app);
-		pick(&app, "Open");
 	}
+	press_menu_key(&app);
+	pick(&app, "Close");
 
 	/* Merging. Skipped files stay behind, so their folder does too. */
 	static const char *const all[] = { "box", "things", "note.txt", "from", NULL };
@@ -1545,8 +1628,7 @@ static void test_move_between_drives(void) {
 	stop_at_percent = 101;
 	snprintf(second_slot, sizeof second_slot, "%s/second/", temp);
 	mkdir(second_slot, 0755);
-	press_menu_key(&app);
-	pick(&app, "Open");
+	start_browsing(&app);
 
 	prepare_move(&app);
 	go_to_drive(&app, "Second card");
@@ -1614,8 +1696,6 @@ static void test_move_between_drives(void) {
 static void test_only_text_opens(void) {
 	App app;
 	app_init(&app);
-	type(&app.doc, "still here");
-	app.doc.modified = false;
 	char path[160];
 	snprintf(path, sizeof path, "%spicture.bin", card);
 	FILE *f = fopen(path, "wb");
@@ -1623,11 +1703,10 @@ static void test_only_text_opens(void) {
 	fclose(f);
 	write_file("accents.txt", "caf\xc3\xa9 \xe9\t\x1b[1m\r\n");
 
-	press_menu_key(&app);
-	pick(&app, "Open");
+	start_browsing(&app);
 	pick(&app, "Test card");
 	pick(&app, "picture.bin");
-	CHECK(app.screen == SCREEN_BROWSE && app.message && text_is(&app.doc, "still here") && !app.path[0]);
+	CHECK(app.screen == SCREEN_BROWSE && app.message && !app.editing && !app.path[0]);
 	pick(&app, "accents.txt");
 	CHECK(app.screen == SCREEN_EDIT && text_is(&app.doc, "caf\xc3\xa9 \xe9\t\x1b[1m\n"));
 	CHECK(remove(path) == 0);
@@ -1648,8 +1727,7 @@ static void test_swapping_cards(void) {
 	fclose(f);
 
 	/* Y shows the new card and keeps the selection by name. */
-	press_menu_key(&app);
-	pick(&app, "Open");
+	start_browsing(&app);
 	pick(&app, "Test card");
 	app.list.selected = app.list.count - 1;
 	CHECK(strcmp(app.list.items[app.list.selected].name, "same.txt") == 0);
@@ -1775,8 +1853,7 @@ static void test_paste_from_swapped_card(void) {
 	fputs("from the other card", f);
 	fclose(f);
 
-	press_menu_key(&app);
-	pick(&app, "Open");
+	start_browsing(&app);
 	pick(&app, "Test card");
 	pick(&app, "clip");
 	for (int cut = 0; cut < 2; cut++) {
@@ -1826,8 +1903,7 @@ static void test_unseen_file_is_not_saved(void) {
 	App app;
 	app_init(&app);
 	write_file("unseen.txt", "old");
-	press_menu_key(&app);
-	pick(&app, "Open");
+	start_browsing(&app);
 	pick(&app, "Test card");
 	pick(&app, "unseen.txt");
 	type(&app.doc, "new ");
@@ -2079,8 +2155,7 @@ static void test_read_only_file(void) {
 	App app;
 	app_init(&app);
 	write_file("locked.txt", "old");
-	press_menu_key(&app);
-	pick(&app, "Open");
+	start_browsing(&app);
 	pick(&app, "Test card");
 	pick(&app, "locked.txt");
 	type(&app.doc, "new ");
@@ -2104,8 +2179,7 @@ static void test_read_only_file(void) {
 static void test_too_deep(void) {
 	App app;
 	app_init(&app);
-	press_menu_key(&app);
-	pick(&app, "Open");
+	start_browsing(&app);
 	pick(&app, "Test card");
 
 	/* A folder that cannot be looked up once made is taken away again. */
@@ -2136,8 +2210,7 @@ static void test_unreadable_names(void) {
 	write_file("busy/doc.txt", "doc");
 	write_file("busy/doc.txt~", "spare");
 	write_file("busy/src/taken.txt", "new");
-	press_menu_key(&app);
-	pick(&app, "Open");
+	start_browsing(&app);
 	pick(&app, "Test card");
 	pick(&app, "busy");
 
@@ -2214,8 +2287,7 @@ static void test_trailing_dots(void) {
 	write_file("dots/a.", "dotted");
 	write_file("dots/src/b.", "dotted b");
 	write_file("dots/src/ok.txt", "ok");
-	press_menu_key(&app);
-	pick(&app, "Open");
+	start_browsing(&app);
 	pick(&app, "Test card");
 	pick(&app, "dots");
 
@@ -2265,8 +2337,10 @@ static void test_trailing_dots(void) {
 	CHECK(file_is("dots/src/b.", "dotted b") && file_is("dots/src/ok.txt", "ok") && !exists("dots/to/src/src"));
 
 	/* Saving: neither a typed name nor a listed one. */
-	for (int i = 0; i < 10 && app.screen == SCREEN_BROWSE; i++)
+	for (int i = 0; i < 10 && app.screen == SCREEN_BROWSE && app.folder[0]; i++)
 		press(&app, BUTTON_B);
+	press(&app, BUTTON_START);
+	pick(&app, "New document");
 	press_menu_key(&app);
 	pick(&app, "Save as");
 	pick(&app, "Test card");
@@ -2428,6 +2502,7 @@ int main(int argc, char **argv) {
 	test_repeat();
 	test_stick();
 	test_files();
+	test_menus();
 	test_folder_history();
 	test_actions();
 	test_delete();

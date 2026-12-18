@@ -15,10 +15,12 @@ a standard controller.
 | Y | Shift; press twice for Shift Lock | Refresh |
 | Z | Symbols / letters | |
 | L / R | Start / end of line | Back / forward through visited folders |
-| Start | New line | |
+| Start | New line | In files: menu |
 
-To open or save files, change the TV shape or exit, choose the **Menu** key on
-the on-screen keyboard. The console's Reset button exits without saving.
+Choose a file in the file list to open it. While editing, the **Menu** key on
+the on-screen keyboard offers Save, Save as, Close and the aspect ratio. Close
+goes back to the file list. There, Start offers a new document, the aspect
+ratio and Exit. The console's Reset button exits without saving.
 
 ## Files
 
@@ -62,7 +64,7 @@ Cubicle uses the video mode set by your loader or console: 480i, 576i or 480p.
 To use 480p, turn it on in Swiss first. Interlaced modes are filtered to reduce
 flicker.
 
-On a 16:9 TV, set **TV shape** to 16:9 in the menu so that letters are not
+On a 16:9 TV, set **Aspect ratio** to 16:9 in the menu so that letters are not
 stretched.
 
 ## Building

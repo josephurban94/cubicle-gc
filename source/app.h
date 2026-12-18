@@ -28,8 +28,7 @@ typedef enum {
 	TASK_OPEN,
 	TASK_SAVE,    /* under a name chosen by the user */
 	TASK_RESAVE,  /* over a file that is not the one that was opened */
-	TASK_NEW,
-	TASK_EXIT,
+	TASK_CLOSE,
 } Task;
 
 /* What the name being typed is for. */
@@ -49,6 +48,7 @@ typedef struct {
 typedef struct App App;
 struct App {
 	Editor doc;
+	bool editing; /* a document is open, though Save as may be browsing */
 	char path[PATH_SIZE]; /* empty until the document has a file */
 	bool crlf;
 	off_t file_size; /* of the file when last opened or saved */

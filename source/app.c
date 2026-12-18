@@ -16,7 +16,9 @@
 #define PAGE_STEP 10
 #define UNUSABLE_NAME "A name ending in a dot or space cannot be used here"
 
-enum { MENU_OPEN, MENU_SAVE, MENU_SAVE_AS, MENU_NEW, MENU_SHAPE, MENU_EXIT };
+/* What the menu offers while editing, then what it offers in the browser. */
+enum { MENU_SAVE, MENU_SAVE_AS, MENU_CLOSE, MENU_SHAPE, MENU_NEW, MENU_EXIT };
+static const int browser_menu[] = { MENU_NEW, MENU_SHAPE, MENU_EXIT };
 
 const char *path_name(const char *path) {
 	const char *slash = strrchr(path, '/');
@@ -27,6 +29,7 @@ bool app_init(App *app) {
 	memset(app, 0, sizeof *app);
 	kb_init(&app->keyboard);
 	app->history_count = 1; /* the list of devices */
+	app->editing = true;
 	return ed_init(&app->doc) && ed_init(&app->name);
 }
 
@@ -39,14 +42,19 @@ void app_free(App *app) {
 
 static void show_menu(App *app) {
 	int selected = app->screen == SCREEN_MENU ? app->list.selected : 0;
+	const char *shape = app->wide ? "Aspect ratio: 16:9" : "Aspect ratio: 4:3";
 	app->screen = SCREEN_MENU;
 	list_clear(&app->list);
-	list_add(&app->list, "Open", false);
-	list_add(&app->list, "Save", false);
-	list_add(&app->list, "Save as", false);
-	list_add(&app->list, "New", false);
-	list_add(&app->list, app->wide ? "TV shape: 16:9" : "TV shape: 4:3", false);
-	list_add(&app->list, "Exit", false);
+	if (app->editing) {
+		list_add(&app->list, "Save", false);
+		list_add(&app->list, "Save as", false);
+		list_add(&app->list, "Close", false);
+		list_add(&app->list, shape, false);
+	} else {
+		list_add(&app->list, "New document", false);
+		list_add(&app->list, shape, false);
+		list_add(&app->list, "Exit", false);
+	}
 	app->list.selected = selected;
 }
 
@@ -124,14 +132,19 @@ static void go_to(App *app, const char *path) {
 	}
 }
 
-/* Goes to a folder the user chose, which Back can return from. */
-static void visit(App *app, const char *path) {
+/* Adds a folder to the history, which Back can return from. */
+static void remember(App *app, const char *path) {
 	if (app->history_pos == HISTORY_SIZE - 1)
 		memmove(app->history[0], app->history[1], sizeof app->history - sizeof app->history[0]);
 	else
 		app->history_pos++;
 	strcpy(app->history[app->history_pos], path);
 	app->history_count = app->history_pos + 1;
+}
+
+/* Goes to a folder the user chose. */
+static void visit(App *app, const char *path) {
+	remember(app, path);
 	go_to(app, path);
 }
 
@@ -271,17 +284,43 @@ static void confirm(App *app, Task task) {
 	list_add(&app->list, task == TASK_SAVE ? "Replace it" : task == TASK_RESAVE ? "Save anyway" : "Discard changes", false);
 }
 
-static void new_document(App *app) {
+/* False, changing nothing, if there is not enough memory. */
+static bool clear_document(App *app) {
 	Editor empty;
 	if (!ed_init(&empty)) {
 		app->message = "Not enough memory";
-		return;
+		return false;
 	}
 	ed_free(&app->doc);
 	app->doc = empty;
 	app->path[0] = '\0';
 	app->crlf = false;
+	return true;
+}
+
+static void new_document(App *app) {
+	if (!clear_document(app))
+		return;
+	app->editing = true;
 	app->screen = SCREEN_EDIT;
+}
+
+/* Ends the document and browses the folder its file is in. */
+static void close_document(App *app) {
+	char folder[PATH_SIZE], name[PATH_SIZE];
+	strcpy(folder, app->path);
+	strcpy(name, path_name(folder));
+	if (!clear_document(app))
+		return;
+	app->editing = false;
+	if (folder[0]) {
+		folder[strlen(folder) - strlen(name)] = '\0';
+		if (strcmp(folder, app->folder) != 0)
+			remember(app, folder);
+		strcpy(app->folder, folder);
+	}
+	browse(app, TASK_OPEN);
+	select_name(app, name);
 }
 
 static void open_file(App *app, const char *path) {
@@ -300,6 +339,7 @@ static void open_file(App *app, const char *path) {
 	app->crlf = crlf;
 	strcpy(app->path, path);
 	note_file(app);
+	app->editing = true;
 	app->screen = SCREEN_EDIT;
 }
 
@@ -316,36 +356,19 @@ static void save_file(App *app, const char *path) {
 	app->message = "Saved";
 }
 
-/* Carries out a task once nothing unsaved stands in the way. */
-static void begin(App *app, Task task) {
-	switch (task) {
-	case TASK_OPEN:
-	case TASK_SAVE: browse(app, task); break;
-	case TASK_RESAVE: {
-		/* The user agreed to replace what was there when asked, not this. */
-		struct stat st;
-		storage_refresh(app->path);
-		if (!look(app->path, &st)) {
-			app->screen = SCREEN_EDIT;
-			app->message = FILE_UNKNOWN;
-		} else if (same_item(&st, &app->taken_stat)) {
-			save_file(app, app->path);
-		} else {
-			app->screen = SCREEN_EDIT;
-			app->message = "The card has changed again, so nothing was saved";
-		}
-		break;
+static void save_anyway(App *app) {
+	/* The user agreed to replace what was there when asked, not this. */
+	struct stat st;
+	storage_refresh(app->path);
+	if (!look(app->path, &st)) {
+		app->screen = SCREEN_EDIT;
+		app->message = FILE_UNKNOWN;
+	} else if (same_item(&st, &app->taken_stat)) {
+		save_file(app, app->path);
+	} else {
+		app->screen = SCREEN_EDIT;
+		app->message = "The card has changed again, so nothing was saved";
 	}
-	case TASK_NEW: new_document(app); break;
-	case TASK_EXIT: app->quit = true; break;
-	}
-}
-
-static void begin_or_confirm(App *app, Task task) {
-	if (app->doc.modified)
-		confirm(app, task);
-	else
-		begin(app, task);
 }
 
 void ask_name(App *app, Naming naming, const char *suggestion) {
@@ -523,11 +546,6 @@ static void choose_in_browser(App *app) {
 		visit(app, path);
 	} else if (app->task == TASK_SAVE) {
 		ask_name(app, NAME_SAVE, item->name);
-	} else if (app->doc.modified) {
-		/* Ask only now: until a file is opened nothing is lost, and what was done
-		   while browsing may have left the text unsaved. */
-		snprintf(app->target, sizeof app->target, "%s", item->name);
-		confirm(app, TASK_OPEN);
 	} else {
 		open_file(app, path);
 	}
@@ -535,7 +553,9 @@ static void choose_in_browser(App *app) {
 
 static void go_up(App *app) {
 	if (!app->folder[0]) {
-		app->screen = SCREEN_EDIT;
+		/* Without a document, there is nothing to go back to. */
+		if (app->task == TASK_SAVE)
+			app->screen = SCREEN_EDIT;
 		return;
 	}
 	char parent[PATH_SIZE];
@@ -591,23 +611,18 @@ static void choose(App *app) {
 			app->screen = SCREEN_NAME;
 			if (yes)
 				finish_name(app, true);
-		} else if (yes && app->task == TASK_OPEN) {
-			char path[PATH_SIZE];
-			bool fits = target_path(app, path);
-			leave_actions(app);
-			if (fits)
-				open_file(app, path);
+		} else if (yes && app->task == TASK_RESAVE) {
+			save_anyway(app);
 		} else if (yes) {
-			begin(app, app->task);
+			close_document(app);
 		} else {
 			app->screen = SCREEN_EDIT;
 		}
 	} else {
-		switch (app->list.selected) {
-		case MENU_OPEN: begin(app, TASK_OPEN); break;
+		switch (app->editing ? app->list.selected : browser_menu[app->list.selected]) {
 		case MENU_SAVE:
 			if (!app->path[0]) {
-				begin(app, TASK_SAVE);
+				browse(app, TASK_SAVE);
 				break;
 			}
 			storage_refresh(app->path);
@@ -620,13 +635,19 @@ static void choose(App *app) {
 				app->message = FILE_UNKNOWN;
 			}
 			break;
-		case MENU_SAVE_AS: begin(app, TASK_SAVE); break;
-		case MENU_NEW: begin_or_confirm(app, TASK_NEW); break;
+		case MENU_SAVE_AS: browse(app, TASK_SAVE); break;
+		case MENU_CLOSE:
+			if (app->doc.modified)
+				confirm(app, TASK_CLOSE);
+			else
+				close_document(app);
+			break;
 		case MENU_SHAPE:
 			app->wide = !app->wide;
 			show_menu(app);
 			break;
-		case MENU_EXIT: begin_or_confirm(app, TASK_EXIT); break;
+		case MENU_NEW: new_document(app); break;
+		case MENU_EXIT: app->quit = true; break;
 		}
 	}
 }
@@ -655,12 +676,16 @@ static void update_list(App *app, unsigned down, const Input *in) {
 		move_in_history(app, 1);
 	} else if (browsing && down & BUTTON_X) {
 		show_actions(app);
+	} else if (browsing && down & BUTTON_START && !app->editing) {
+		/* B returns to this item, as from the actions. */
+		snprintf(app->target, sizeof app->target, "%s", app->list.count ? app->list.items[app->list.selected].name : "");
+		show_menu(app);
 	} else if (down & BUTTON_A) {
 		choose(app);
 	} else if (down & BUTTON_B) {
 		if (browsing)
 			go_up(app);
-		else if (app->screen == SCREEN_ACTIONS || app->screen == SCREEN_DELETE)
+		else if (app->screen == SCREEN_ACTIONS || app->screen == SCREEN_DELETE || (app->screen == SCREEN_MENU && !app->editing))
 			leave_actions(app);
 		else if (app->screen == SCREEN_TAKEN)
 			paste_stop(app);
