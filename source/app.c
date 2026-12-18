@@ -164,10 +164,15 @@ bool file_is_same(const App *app) {
 	return stat(app->path, &st) == 0 && st.st_size == app->file_size && st.st_mtime == app->file_time;
 }
 
-/* What has this name now. All zero if nothing does. */
-static void look(const char *path, struct stat *st) {
-	if (stat(path, st) != 0)
-		memset(st, 0, sizeof *st);
+#define FILE_UNKNOWN "The drive could not check the file. Nothing was saved"
+
+/* What has this name now. All zero if nothing does. False if the drive could
+   not tell, as only ENOENT means nothing has it. */
+static bool look(const char *path, struct stat *st) {
+	if (stat(path, st) == 0)
+		return true;
+	memset(st, 0, sizeof *st);
+	return errno == ENOENT;
 }
 
 static bool target_path(const App *app, char path[PATH_SIZE]) {
@@ -320,8 +325,10 @@ static void begin(App *app, Task task) {
 		/* The user agreed to replace what was there when asked, not this. */
 		struct stat st;
 		storage_refresh(app->path);
-		look(app->path, &st);
-		if (same_item(&st, &app->taken_stat)) {
+		if (!look(app->path, &st)) {
+			app->screen = SCREEN_EDIT;
+			app->message = FILE_UNKNOWN;
+		} else if (same_item(&st, &app->taken_stat)) {
 			save_file(app, app->path);
 		} else {
 			app->screen = SCREEN_EDIT;
@@ -606,9 +613,11 @@ static void choose(App *app) {
 			storage_refresh(app->path);
 			if (file_is_same(app)) {
 				save_file(app, app->path);
-			} else {
-				look(app->path, &app->taken_stat);
+			} else if (look(app->path, &app->taken_stat)) {
 				confirm(app, TASK_RESAVE);
+			} else {
+				app->screen = SCREEN_EDIT;
+				app->message = FILE_UNKNOWN;
 			}
 			break;
 		case MENU_SAVE_AS: begin(app, TASK_SAVE); break;

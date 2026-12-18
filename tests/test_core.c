@@ -1821,6 +1821,45 @@ static void test_paste_from_swapped_card(void) {
 	app_free(&app);
 }
 
+/* Save must not take a file it could not look up for a missing one. */
+static void test_unseen_file_is_not_saved(void) {
+	App app;
+	app_init(&app);
+	write_file("unseen.txt", "old");
+	press_menu_key(&app);
+	pick(&app, "Open");
+	pick(&app, "Test card");
+	pick(&app, "unseen.txt");
+	type(&app.doc, "new ");
+
+	unreadable = "unseen.txt";
+	press_menu_key(&app);
+	pick(&app, "Save");
+	CHECK(app.screen == SCREEN_EDIT && app.doc.modified && app.message && strstr(app.message, "could not check"));
+	CHECK(file_is("unseen.txt", "old"));
+
+	/* The same when the error comes only once the question is answered. */
+	unreadable = NULL;
+	write_file("unseen.txt", "changed");
+	press_menu_key(&app);
+	pick(&app, "Save");
+	CHECK(app.screen == SCREEN_CONFIRM && app.task == TASK_RESAVE);
+	unreadable = "unseen.txt";
+	pick(&app, "Save anyway");
+	CHECK(app.screen == SCREEN_EDIT && app.doc.modified && app.message && strstr(app.message, "could not check"));
+	CHECK(file_is("unseen.txt", "changed"));
+
+	unreadable = NULL;
+	press_menu_key(&app);
+	pick(&app, "Save");
+	pick(&app, "Save anyway");
+	CHECK(app.screen == SCREEN_EDIT && !app.doc.modified && file_is("unseen.txt", "new old"));
+	char path[128];
+	snprintf(path, sizeof path, "%sunseen.txt", card);
+	CHECK(remove(path) == 0);
+	app_free(&app);
+}
+
 static bool always(void *context, bool checking, int percent) {
 	(void)context;
 	(void)checking;
@@ -2400,6 +2439,7 @@ int main(int argc, char **argv) {
 	test_move_between_drives();
 	test_only_text_opens();
 	test_swapping_cards();
+	test_unseen_file_is_not_saved();
 	test_paste_from_swapped_card();
 	test_unreadable_names();
 	test_too_deep();
