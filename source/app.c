@@ -29,7 +29,7 @@ bool app_init(App *app) {
 	memset(app, 0, sizeof *app);
 	kb_init(&app->keyboard);
 	app->history_count = 1; /* the list of devices */
-	app->editing = true;
+	app->screen = SCREEN_BROWSE;
 	return ed_init(&app->doc) && ed_init(&app->name);
 }
 
@@ -790,6 +790,16 @@ static void update_text(App *app, unsigned held, unsigned down, const Input *in)
 }
 
 bool app_update(App *app, const Input *in) {
+	/* Looking can take many seconds, so say so on screen first. */
+	if (!app->started) {
+		app->started = true;
+		app->message = "Looking for drives";
+		if (app->redraw)
+			app->redraw(app);
+		app->message = NULL;
+		browse(app, TASK_OPEN);
+	}
+
 	app->ignored &= in->buttons;
 	unsigned held = in->buttons & ~app->ignored;
 	unsigned down = held & ~app->held_before;

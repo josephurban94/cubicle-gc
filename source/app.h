@@ -93,6 +93,7 @@ struct App {
 	bool (*redraw)(App *app);
 
 	bool wide; /* the TV shows the picture in 16:9 */
+	bool started; /* the drives have been looked for */
 	bool quit;
 
 	unsigned held_before, ignored;

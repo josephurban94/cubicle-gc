@@ -17,11 +17,11 @@ a standard controller.
 | L / R | Start / end of line | Back / forward through visited folders |
 | Start | New line | In files: menu |
 
-Choose a file in the file list to open it. While editing, the **Menu** key on
-the on-screen keyboard offers Save, Save as, Close and the aspect ratio. Close
-goes back to the file list, and offers to save unsaved text first. There, Start
-offers a new document, the aspect ratio and Exit. The console's Reset button
-exits without saving.
+Cubicle starts in the file list: choose a file to open it. While editing, the
+**Menu** key on the on-screen keyboard offers Save, Save as, Close and the
+aspect ratio. Close goes back to the file list, and offers to save unsaved text
+first. There, Start offers a new document, the aspect ratio and Exit. The
+console's Reset button exits without saving.
 
 ## Files
 

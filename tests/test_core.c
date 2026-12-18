@@ -421,10 +421,13 @@ static void press_menu_key(App *app) {
 	press(app, BUTTON_A);
 }
 
-/* Closes the empty document the program starts with, for the list of drives. */
+/* The program starts by looking for drives. What it draws first is tested on
+   its own, so the tests' drawing does not see it. */
 static void start_browsing(App *app) {
-	press_menu_key(app);
-	pick(app, "Close");
+	bool (*redraw)(App *app) = app->redraw;
+	app->redraw = NULL;
+	press(app, 0);
+	app->redraw = redraw;
 	CHECK(app->screen == SCREEN_BROWSE && !app->folder[0] && !app->editing);
 }
 
@@ -577,6 +580,34 @@ static bool list_is(const App *app, const char *const *names, int count) {
 	return true;
 }
 
+static int refreshes_at_redraw;
+static const char *drawn_message;
+
+static bool note_redraw(App *app) {
+	if (!drawn_message) {
+		refreshes_at_redraw = refreshes;
+		drawn_message = app->message;
+		CHECK(app->screen == SCREEN_BROWSE);
+	}
+	return false;
+}
+
+/* The program starts in the list of drives, which can take many seconds to
+   find, so it says so before it starts looking. */
+static void test_start(void) {
+	App app;
+	refreshes = 0;
+	CHECK(app_init(&app) && refreshes == 0);
+	CHECK(app.screen == SCREEN_BROWSE && !app.editing && !app.folder[0]);
+	app.redraw = note_redraw;
+	app_update(&app, &(Input){ 0 });
+	CHECK(drawn_message && strcmp(drawn_message, "Looking for drives") == 0 && refreshes_at_redraw == 0);
+	CHECK(refreshes == 1 && !app.message && app.list.count == 1 && selected_is(&app, "Test card"));
+	press(&app, BUTTON_B);
+	CHECK(app.screen == SCREEN_BROWSE && !app.folder[0] && refreshes == 1 && !app.quit);
+	app_free(&app);
+}
+
 /* Each menu offers only what makes sense where it is opened. */
 static void test_menus(void) {
 	App app;
@@ -585,6 +616,12 @@ static void test_menus(void) {
 	static const char *const browsing[] = { "New document", "Aspect ratio: 16:9", "Exit" };
 	write_file("menus.txt", "kept");
 
+	start_browsing(&app);
+	press(&app, BUTTON_B);
+	CHECK(app.screen == SCREEN_BROWSE && !app.folder[0]);
+	press(&app, BUTTON_START);
+	pick(&app, "New document");
+	CHECK(app.screen == SCREEN_EDIT && app.editing);
 	press_menu_key(&app);
 	CHECK(app.screen == SCREEN_MENU && list_is(&app, editing, 4));
 	pick(&app, "Aspect ratio: 4:3");
@@ -2511,6 +2548,9 @@ static void test_trailing_dots(void) {
 static void test_held_buttons_do_not_leak(void) {
 	App app;
 	app_init(&app);
+	start_browsing(&app);
+	press(&app, BUTTON_START);
+	pick(&app, "New document");
 	type(&app.doc, "keep me");
 	press_menu_key(&app);
 	for (int i = 0; i < 100; i++)
@@ -2644,6 +2684,7 @@ int main(int argc, char **argv) {
 	test_shift();
 	test_repeat();
 	test_stick();
+	test_start();
 	test_files();
 	test_menus();
 	test_close_and_save();
