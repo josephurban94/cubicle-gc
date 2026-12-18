@@ -2545,6 +2545,116 @@ static void test_trailing_dots(void) {
 	app_free(&app);
 }
 
+/* True if the Menu key on screen shows this label, as ui.c lays it out. */
+static bool menu_key_shows(App *app, const char *label) {
+	static Canvas c, expected;
+	c.w = 720;
+	c.h = 480;
+	app->wide = true;
+	ui_draw(&c, app, false);
+	expected = c;
+	int margin_x = c.w / 20, margin_y = c.h * 6 / 100, w = c.w - 2 * margin_x, cell = w / KB_COLS;
+	int x = margin_x + (w - cell * KB_COLS) / 2 + 4 * cell + 1;
+	int y = c.h - margin_y - 26 + 1;
+	int len = strlen(label);
+	draw_rect(&expected, x, y, cell - 2, 24, COLOR_KEY_SPECIAL);
+	draw_text(&expected, x + (cell - 2 - len * font_9x18b.w) / 2, y + (24 - font_9x18b.h) / 2, &font_9x18b, label, len, COLOR_INK,
+	          COLOR_KEY_SPECIAL);
+	return memcmp(c.pixels, expected.pixels, c.w * c.h) == 0;
+}
+
+/* While editing: Start for the menu, Z Shift, Y Symbols, R new line and L end
+   or start of line. Naming has no menu, so Start and R confirm. */
+static void test_buttons(void) {
+	App app;
+	app_init(&app);
+	static const char *const editing[] = { "Save", "Save as", "Close", "Aspect ratio: 4:3" };
+	start_browsing(&app);
+	press(&app, BUTTON_START);
+	pick(&app, "New document");
+	CHECK(menu_key_shows(&app, "Menu") && !menu_key_shows(&app, "Back"));
+	app.wide = false;
+
+	press(&app, BUTTON_START);
+	CHECK(app.screen == SCREEN_MENU && list_is(&app, editing, 4));
+	press(&app, BUTTON_B);
+	CHECK(app.screen == SCREEN_EDIT);
+
+	type(&app.doc, "ab");
+	press(&app, BUTTON_R);
+	type(&app.doc, "cd");
+	CHECK(text_is(&app.doc, "ab\ncd") && ed_line(&app.doc) == 1);
+	ed_up(&app.doc);
+	ed_left(&app.doc);
+	CHECK(ed_column(&app.doc) == 1);
+	press(&app, BUTTON_L);
+	CHECK(ed_line(&app.doc) == 0 && ed_column(&app.doc) == 2);
+	press(&app, BUTTON_L);
+	CHECK(ed_line(&app.doc) == 0 && ed_column(&app.doc) == 0);
+	press(&app, BUTTON_L);
+	CHECK(ed_column(&app.doc) == 2);
+	press(&app, BUTTON_R);
+	CHECK(text_is(&app.doc, "ab\n\ncd") && ed_line(&app.doc) == 1 && app.screen == SCREEN_EDIT);
+
+	/* Z goes through Shift, Shift Lock and off; Y changes to symbols and back. */
+	app.keyboard.row = 1;
+	app.keyboard.col = 0;
+	press(&app, BUTTON_Z);
+	CHECK(app.keyboard.shift == SHIFT_ONCE && kb_selected(&app.keyboard).ch == 'Q');
+	press(&app, BUTTON_Z);
+	CHECK(app.keyboard.shift == SHIFT_LOCK);
+	press(&app, BUTTON_Z);
+	CHECK(app.keyboard.shift == SHIFT_OFF);
+	press(&app, BUTTON_Y);
+	CHECK(app.keyboard.layer == LAYER_SYMBOLS && kb_selected(&app.keyboard).ch == '!');
+	press(&app, BUTTON_Y);
+	CHECK(app.keyboard.layer == LAYER_LETTERS && app.keyboard.shift == SHIFT_OFF);
+	CHECK(text_is(&app.doc, "ab\n\ncd") && app.screen == SCREEN_EDIT);
+
+	/* The name screen: the Menu key cancels and is named Back, Start and R confirm. */
+	press(&app, BUTTON_START);
+	pick(&app, "Save as");
+	pick(&app, "Test card");
+	pick(&app, "[Save in this folder]");
+	CHECK(menu_key_shows(&app, "Back"));
+	app.wide = false;
+	press(&app, BUTTON_L);
+	CHECK(app.name.cursor == buf_len(&app.name.buf));
+	press(&app, BUTTON_L);
+	CHECK(app.name.cursor == 0);
+	press(&app, BUTTON_L);
+	for (int i = 0; i < 4; i++)
+		press(&app, BUTTON_B);
+	press(&app, BUTTON_R);
+	CHECK(app.screen == SCREEN_NAME && app.message && strcmp(app.message, "Type a name first") == 0);
+	press_menu_key(&app);
+	CHECK(app.screen == SCREEN_BROWSE && app.task == TASK_SAVE);
+	pick(&app, "[Save in this folder]");
+	press(&app, BUTTON_Z);
+	type(&app.name, "r");
+	press(&app, BUTTON_R);
+	CHECK(app.screen == SCREEN_EDIT && file_is("r.txt", "ab\n\ncd"));
+	press(&app, BUTTON_START);
+	pick(&app, "Save as");
+	pick(&app, "[Save in this folder]");
+	enter_name(&app, "s.txt"); /* with Start */
+	CHECK(app.screen == SCREEN_EDIT && file_is("s.txt", "ab\n\ncd"));
+
+	/* The browser's Z and R are its own. */
+	press(&app, BUTTON_START);
+	pick(&app, "Close");
+	CHECK(app.screen == SCREEN_BROWSE && selected_is(&app, "s.txt"));
+	press(&app, BUTTON_Z);
+	CHECK(app.screen == SCREEN_BROWSE && strcmp(app.folder, slot) == 0);
+
+	char path[128];
+	snprintf(path, sizeof path, "%sr.txt", card);
+	CHECK(remove(path) == 0);
+	snprintf(path, sizeof path, "%ss.txt", card);
+	CHECK(remove(path) == 0);
+	app_free(&app);
+}
+
 static void test_held_buttons_do_not_leak(void) {
 	App app;
 	app_init(&app);
@@ -2710,6 +2820,7 @@ int main(int argc, char **argv) {
 	test_refresh_once();
 	test_twins();
 	test_failure_messages();
+	test_buttons();
 	test_held_buttons_do_not_leak();
 	test_deflicker();
 	test_screens(argc > 1 ? argv[1] : NULL);

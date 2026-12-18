@@ -750,6 +750,14 @@ static void press_key(App *app, Editor *ed, Fire fire) {
 		type(app, ed, key.ch);
 }
 
+/* To the end of the line, and from there to its start. */
+static void end_or_home(Editor *ed) {
+	size_t at = ed->cursor;
+	ed_end(ed);
+	if (ed->cursor == at)
+		ed_home(ed);
+}
+
 static void update_text(App *app, unsigned held, unsigned down, const Input *in) {
 	Editor *ed = app->screen == SCREEN_NAME ? &app->name : &app->doc;
 	Keyboard *kb = &app->keyboard;
@@ -768,22 +776,24 @@ static void update_text(App *app, unsigned held, unsigned down, const Input *in)
 		}
 	}
 	if (down & BUTTON_L)
-		ed_home(ed);
-	if (down & BUTTON_R)
-		ed_end(ed);
-	if (down & BUTTON_Y)
-		kb_cycle_shift(kb);
+		end_or_home(ed);
 	if (down & BUTTON_Z)
+		kb_cycle_shift(kb);
+	if (down & BUTTON_Y)
 		kb_toggle_layer(kb);
 	if (repeat_update(&app->b_repeat, held & BUTTON_B))
 		ed_backspace(ed);
 	if (repeat_update(&app->x_repeat, held & BUTTON_X))
 		type(app, ed, ' ');
 
-	/* These can change the screen, so at most one may act. */
-	Fire start = repeat_update(&app->start_repeat, held & BUTTON_START);
+	/* These can change the screen, so at most one may act. Naming has no menu,
+	   so there Start confirms as a new line does. */
+	bool naming = app->screen == SCREEN_NAME;
+	Fire enter = repeat_update(&app->enter_repeat, held & (naming ? BUTTON_R | BUTTON_START : BUTTON_R));
 	fire = repeat_update(&app->a_repeat, held & BUTTON_A);
-	if (start)
+	if (!naming && down & BUTTON_START)
+		show_menu(app);
+	else if (enter)
 		type(app, ed, '\n');
 	else if (fire)
 		press_key(app, ed, fire);

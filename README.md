@@ -12,15 +12,17 @@ a standard controller.
 | A | Press the key | Select |
 | B | Backspace | Back; in files, up a folder |
 | X | Space | In files: copy, cut, paste, new file, new folder, rename, delete |
-| Y | Shift; press twice for Shift Lock | Refresh |
-| Z | Symbols / letters | |
-| L / R | Start / end of line | Back / forward through visited folders |
-| Start | New line | In files: menu |
+| Y | Symbols / letters | Refresh |
+| Z | Shift; press twice for Shift Lock | |
+| L | End of line; again for its start | Back through visited folders |
+| R | New line | Forward through visited folders |
+| Start | Menu | In files: menu |
 
-Cubicle starts in the file list: choose a file to open it. While editing, the
-**Menu** key on the on-screen keyboard offers Save, Save as, Close and the
-aspect ratio. Close goes back to the file list, and offers to save unsaved text
-first. There, Start offers a new document, the aspect ratio and Exit. The
+Cubicle starts in the file list: choose a file to open it. While editing, Start
+or the **Menu** key on the on-screen keyboard offers Save, Save as, Close and
+the aspect ratio. Close goes back to the file list, and offers to save unsaved
+text first. There, Start offers a new document, the aspect ratio and Exit. When
+typing a name, Start or R confirms it and the **Back** key cancels. The
 console's Reset button exits without saving.
 
 ## Files

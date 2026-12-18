@@ -97,7 +97,7 @@ struct App {
 	bool quit;
 
 	unsigned held_before, ignored;
-	Repeat select_repeat, cursor_repeat, a_repeat, b_repeat, x_repeat, start_repeat;
+	Repeat select_repeat, cursor_repeat, a_repeat, b_repeat, x_repeat, enter_repeat;
 };
 
 bool app_init(App *app);

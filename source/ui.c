@@ -51,13 +51,13 @@ static void draw_document(const View *v, const Editor *ed, int y, int rows, bool
 	}
 }
 
-static const char *key_label(Key key, const Keyboard *kb, char buffer[2]) {
+static const char *key_label(Key key, const Keyboard *kb, bool naming, char buffer[2]) {
 	switch (key.type) {
 	case KEY_SPACE: return "Space";
 	case KEY_TAB: return "Tab";
 	case KEY_ENTER: return "Enter";
 	case KEY_DELETE: return "Del";
-	case KEY_MENU: return "Menu";
+	case KEY_MENU: return naming ? "Back" : "Menu";
 	case KEY_SHIFT: return kb->shift == SHIFT_LOCK ? "Shift Lock" : "Shift";
 	case KEY_LAYER: return kb->layer == LAYER_LETTERS ? "Symbols" : "Letters";
 	case KEY_CHAR: break;
@@ -67,7 +67,7 @@ static const char *key_label(Key key, const Keyboard *kb, char buffer[2]) {
 	return buffer;
 }
 
-static void draw_keyboard(const View *v, const Keyboard *kb, int top) {
+static void draw_keyboard(const View *v, const Keyboard *kb, bool naming, int top) {
 	const Font *font = v->font;
 	int cell = v->w / KB_COLS;
 	int left = v->x + (v->w - cell * KB_COLS) / 2;
@@ -90,7 +90,7 @@ static void draw_keyboard(const View *v, const Keyboard *kb, int top) {
 			int w = key.span * cell - KEY_GAP;
 			int h = KEY_H - KEY_GAP;
 			char buffer[2];
-			const char *label = key_label(key, kb, buffer);
+			const char *label = key_label(key, kb, naming, buffer);
 			int len = strlen(label);
 
 			draw_rect(v->canvas, x, y, w, h, bg);
@@ -122,15 +122,15 @@ static void draw_text_screen(const View *v, App *app, bool cursor_on) {
 		snprintf(title, sizeof title, "%s%s", app->path[0] ? app->path : "Untitled", app->doc.modified ? " *" : "");
 		snprintf(position, sizeof position, "%u:%u", (unsigned)ed_line(ed) + 1, (unsigned)ed_column(ed) + 1);
 	}
-	const char *help = naming ? "Type a name, then press Start   Menu: go back"
-	                          : "B Back  X Space  Y Shift  Z Symbols  C-stick Move";
+	const char *help = naming ? "Type a name, then press Start   Back key: cancel"
+	                          : "B Back  X Space  Z Shift  Y Symbols  Start Menu";
 
 	ed_scroll(ed, rows, v->w / v->font->w);
 	draw_bar(v, v->y, title, position);
 	draw_rect(v->canvas, v->x, page_y, v->w, help_y - page_y, COLOR_PAGE);
 	draw_document(v, ed, page_y, rows, cursor_on);
 	draw_bar(v, help_y, app->message ? app->message : help, "");
-	draw_keyboard(v, &app->keyboard, keys_y);
+	draw_keyboard(v, &app->keyboard, naming, keys_y);
 }
 
 static void draw_list_screen(const View *v, const App *app) {
