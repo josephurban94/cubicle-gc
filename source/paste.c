@@ -160,18 +160,19 @@ void paste_ask(App *app) {
 	bool is_dir = next_item(app)->is_dir, merging = next_item(app)->name[0];
 	bool same_kind = is_dir == S_ISDIR(app->taken_stat.st_mode);
 	bool original = paste_paths(app, from, to) && is_original(app, to);
+	bool keep = merging && app->keep_merged && !is_dir;
 	app->screen = SCREEN_TAKEN;
 	list_clear(&app->list);
 	add_choice(app, CHOICE_SKIP, "Skip");
 	add_choice(app, CHOICE_RENAME, "Choose another name");
-	if (original && merging)
+	if ((original && merging) || keep)
 		app->message = "Cannot overwrite something that is being pasted";
 	else if (same_kind && !original)
 		add_choice(app, is_dir ? CHOICE_MERGE : CHOICE_REPLACE, is_dir ? "Merge the folders" : "Overwrite");
 	if (merging) {
 		add_choice(app, CHOICE_SKIP_ALL, "Skip all");
 		/* If this was already chosen, it does not help here. */
-		if (app->paste_all != CHOICE_REPLACE)
+		if (app->paste_all != CHOICE_REPLACE && !app->keep_merged)
 			add_choice(app, CHOICE_REPLACE_ALL, "Overwrite all");
 	}
 }
@@ -253,7 +254,7 @@ static void continue_paste(App *app, Choice choice) {
 				choice = CHOICE_ASK;
 				continue;
 			}
-			replace = both_files && choice == CHOICE_REPLACE && !is_original(app, to);
+			replace = both_files && choice == CHOICE_REPLACE && !is_original(app, to) && !(merging && app->keep_merged);
 			if (!replace) {
 				app->taken_stat = st;
 				paste_ask(app);
@@ -274,6 +275,13 @@ void paste_start(App *app) {
 	app->cut = app->clipboard_cut;
 	app->same_drive = device_of(app->clipboard) == device_of(app->folder);
 	app->paste_all = CHOICE_ASK;
+	/* Pasted into the folder above its own, merging may reach originals not yet
+	   copied, under names the card takes as one but strcasecmp() does not (É, é). */
+	size_t len = strlen(app->folder);
+	const char *slash = NULL;
+	if (len && strncasecmp(app->clipboard, app->folder, len) == 0)
+		slash = strchr(app->clipboard + len, '/');
+	app->keep_merged = slash && slash > app->clipboard + len && slash[1] && !strchr(slash + 1, '/');
 	storage_refresh(app->paste_from);
 	if (stat(app->paste_from, &st) != 0)
 		finish_paste(app, "What you copied is no longer there");

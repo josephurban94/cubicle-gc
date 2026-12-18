@@ -1252,7 +1252,7 @@ static void test_taken_names(void) {
 	CHECK(app.screen == SCREEN_BROWSE && strstr(app.message, "itself"));
 
 	/* Merging a folder with the one it is in must not overwrite files that are
-	   still to be pasted. Everything else can still be overwritten. */
+	   still to be pasted, nor anything else. */
 	make_dir("nest");
 	for (int cut = 0; cut < 2; cut++) {
 		static const char *const nest[] = { "nest/a", NULL };
@@ -1273,18 +1273,70 @@ static void test_taken_names(void) {
 		press(&app, BUTTON_B);
 		paste_copied(&app, "a");
 		pick(&app, "Merge the folders");
-		CHECK(app.screen == SCREEN_TAKEN && app.message && strstr(app.message, "Cannot overwrite") && app.list.count == 4);
-		pick(&app, "Overwrite all");
 		CHECK(app.screen == SCREEN_TAKEN && app.message && strstr(app.message, "Cannot overwrite") && app.list.count == 3);
 		CHECK(file_is("nest/a/a/f", "original") && file_is("nest/a/a/a/f", "inner"));
-		pick(&app, "Skip");
-		CHECK(app.screen == SCREEN_BROWSE && app.message && strstr(app.message, "Skipped: 1"));
-		CHECK(file_is("nest/a/f", "original") && file_is("nest/a/g", "new g") && file_is("nest/a/a/a/f", "inner"));
-		CHECK(exists("nest/a/a/f") == !cut && exists("nest/a/a/g") == !cut);
+		pick(&app, "Skip all");
+		CHECK(app.screen == SCREEN_BROWSE && app.message && strstr(app.message, "Skipped: 2"));
+		CHECK(file_is("nest/a/f", "original") && file_is("nest/a/g", "old g") && file_is("nest/a/a/a/f", "inner"));
+		CHECK(exists("nest/a/a/f") == !cut && file_is("nest/a/a/g", "new g"));
 	}
 
 	static const char *const made[] = { "new", "old", "copy", "nest" };
 	for (size_t i = 0; i < 4; i++) {
+		snprintf(path, sizeof path, "%s%s", slot, made[i]);
+		CHECK(item_delete(path, true) == NULL);
+	}
+	app_free(&app);
+}
+
+/* Pasted into the folder above its own, merging never overwrites: the card may
+   take an original's name as the same where the check for originals does not. */
+static void test_no_overwrite_above(void) {
+	App app;
+	app_init(&app);
+	app.redraw = copy_redraw;
+	stop_at_percent = 101;
+	make_dir("x");
+	make_dir("x/x");
+	write_file("x/x/f.txt", "inner");
+	write_file("x/f.txt", "outer");
+	press_menu_key(&app);
+	pick(&app, "Open");
+	for (int i = 0; i < 5 && app.folder[0]; i++)
+		press(&app, BUTTON_B);
+	pick(&app, "Test card");
+	pick(&app, "x");
+	copy_from(&app, "x");
+	press(&app, BUTTON_B);
+	paste_copied(&app, "x");
+	pick(&app, "Merge the folders");
+	CHECK(app.screen == SCREEN_TAKEN && app.message && strstr(app.message, "Cannot overwrite"));
+	for (int i = 0; i < app.list.count; i++)
+		CHECK(strncmp(app.list.items[i].name, "Overwrite", 9) != 0);
+	/* Nor does a choice to overwrite that reaches the paste anyway. */
+	app.choices[0] = CHOICE_REPLACE;
+	press(&app, BUTTON_A);
+	CHECK(app.screen == SCREEN_TAKEN && file_is("x/f.txt", "outer"));
+	pick(&app, "Skip");
+	CHECK(app.screen == SCREEN_BROWSE && file_is("x/f.txt", "outer") && file_is("x/x/f.txt", "inner"));
+
+	/* From anywhere else, merging still offers to overwrite. */
+	make_dir("other");
+	make_dir("other/x");
+	write_file("other/x/f.txt", "other");
+	copy_from(&app, "x");
+	pick(&app, "other");
+	paste_copied(&app, "x");
+	pick(&app, "Merge the folders");
+	CHECK(app.screen == SCREEN_TAKEN);
+	select_item(&app, "Overwrite");
+	select_item(&app, "Overwrite all");
+	pick(&app, "Skip all");
+	CHECK(app.screen == SCREEN_BROWSE && file_is("other/x/f.txt", "other"));
+
+	static const char *const made[] = { "x", "other" };
+	for (size_t i = 0; i < 2; i++) {
+		char path[160];
 		snprintf(path, sizeof path, "%s%s", slot, made[i]);
 		CHECK(item_delete(path, true) == NULL);
 	}
@@ -2195,6 +2247,7 @@ int main(int argc, char **argv) {
 	test_sha256();
 	test_copy();
 	test_taken_names();
+	test_no_overwrite_above();
 	test_move_within_drive();
 	test_move_between_drives();
 	test_only_text_opens();

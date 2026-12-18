@@ -81,6 +81,7 @@ struct App {
 	int original_count;
 	int pasted, skipped;
 	bool cut, same_drive;
+	bool keep_merged; /* pasted into the folder above its own: never overwrite while merging */
 	Choice choices[CHOICE_COUNT]; /* what each item in the list of choices does */
 	Choice paste_all;             /* for every taken name, or CHOICE_ASK */
 	struct stat taken_stat;       /* what has the name being asked about */
