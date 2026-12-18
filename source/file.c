@@ -94,6 +94,16 @@ static bool text_matches(const char *path, const Buffer *b, bool crlf) {
 	return same;
 }
 
+static const char twins[] = "Same file under two names. Repair the card first";
+
+const char *file_twins(const char *a, const char *b) {
+	/* FAT gives a file's first cluster as its number. Empty files have none, and
+	   FlippyDrive gives 0 for everything, so those cannot be told apart. */
+	struct stat sa, sb;
+	return stat(a, &sa) == 0 && stat(b, &sb) == 0 && sa.st_ino != 0 && sa.st_ino == sb.st_ino &&
+	       sa.st_dev == sb.st_dev ? twins : NULL;
+}
+
 const char *temporary_name(const char *path, char name[FILE_PATH_SIZE]) {
 	/* A name can have 255 characters, so a longer one is cut to make room,
 	   but not in the middle of a UTF-8 character. */
@@ -108,8 +118,12 @@ const char *temporary_name(const char *path, char name[FILE_PATH_SIZE]) {
 		struct stat st;
 		if (snprintf(name, FILE_PATH_SIZE, i == 1 ? "%.*s~" : "%.*s~%d", keep, path, i) >= FILE_PATH_SIZE)
 			break;
-		if (stat(name, &st) == 0)
+		if (stat(name, &st) == 0) {
+			/* Left by a power cut while renaming. Replacing path would free both. */
+			if (file_twins(path, name))
+				return twins;
 			continue;
+		}
 		/* After a read error the name may belong to a file that must be kept. */
 		return errno == ENOENT ? NULL : "The drive could not check the name with ~ added";
 	}
@@ -187,10 +201,29 @@ static bool delete_tree(char path[FILE_PATH_SIZE], bool is_dir) {
 	return ok && rmdir(path) == 0;
 }
 
+/* True if the file shares its clusters with the same name with or without ~. */
+static bool has_twin(const char *path) {
+	char name[FILE_PATH_SIZE];
+	if (temporary_name(path, name) == twins)
+		return true;
+	/* A name ending in ~ or ~ and a number is checked against the name without. */
+	const char *tilde = strrchr(path, '~');
+	if (!tilde || tilde == path || tilde[-1] == '/')
+		return false;
+	const char *end = tilde + 1;
+	while (*end >= '0' && *end <= '9')
+		end++;
+	snprintf(name, FILE_PATH_SIZE, "%.*s", (int)(tilde - path), path);
+	return !*end && file_twins(path, name);
+}
+
 const char *item_delete(const char *path, bool is_dir) {
 	char buffer[FILE_PATH_SIZE];
 	if (snprintf(buffer, sizeof buffer, "%s", path) >= (int)sizeof buffer)
 		return "The path is too long";
+	/* Deleting either name would free the clusters of the other. */
+	if (!is_dir && has_twin(path))
+		return twins;
 	if (delete_tree(buffer, is_dir))
 		return NULL;
 	return is_dir ? "Could not delete everything in the folder" : "Could not delete the file";

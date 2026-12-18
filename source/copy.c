@@ -312,6 +312,10 @@ bool path_is_inside(const char *path, const char *folder) {
 
 /* What copying and moving have in common. Moves if moved is not NULL. */
 static const char *start(const char *from, const char *to, bool is_dir, bool replace, CopyProgress progress, void *context, bool *moved) {
+	/* Removing the old file would free the clusters of the one being pasted. */
+	const char *twins = replace ? file_twins(from, to) : NULL;
+	if (twins)
+		return twins;
 	Job *j = calloc(1, sizeof *j);
 	if (!j)
 		return "Not enough memory";

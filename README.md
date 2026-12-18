@@ -42,6 +42,13 @@ After swapping a card or drive, press Y in the file list to read it again. If
 you save after swapping and the file there is not the one you opened, Cubicle
 asks before replacing it. Never remove a card while it is being written.
 
+If the power is cut during a save or move, a file can appear under two names,
+for example once more with ~ added. Both names share the same space on the
+card, so deleting either would destroy the other. Cubicle refuses to delete or
+replace either one. Copy the file somewhere else if you need it, then repair
+the card on a computer (chkdsk or fsck). This check does not work on
+FlippyDrive.
+
 Only plain text files can be opened, up to 4 MB. Windows line endings are kept.
 Characters outside plain English text appear as boxes but are saved unchanged.
 

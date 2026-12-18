@@ -1727,6 +1727,57 @@ static void test_longest_names(void) {
 	CHECK(remove(from) == 0 && remove(spare) == 0);
 }
 
+/* A power cut while renaming can leave one file under two names. A hard link
+   is the same thing on this machine. */
+static void test_twins(void) {
+	char path[160], partner[160], numbered[160], moved_to[160], other[160];
+	snprintf(path, sizeof path, "%stwin.txt", card);
+	snprintf(partner, sizeof partner, "%stwin.txt~", card);
+	snprintf(numbered, sizeof numbered, "%stwin.txt~2", card);
+	snprintf(moved_to, sizeof moved_to, "%stwin/twin.txt", card);
+	snprintf(other, sizeof other, "%sother.txt", card);
+	write_file("twin.txt", "old");
+	CHECK(link(path, partner) == 0);
+
+	/* Neither name may be saved over, deleted or replaced. */
+	Buffer b;
+	bool moved;
+	CHECK(buf_init(&b, 16) && buf_insert(&b, 0, "new", 3));
+	const char *error = file_save(path, &b, false);
+	CHECK(error && strstr(error, "two names"));
+	CHECK(item_delete(path, false) == error && item_delete(partner, false) == error);
+	CHECK(move_item(partner, path, false, true, always, NULL, &moved) == error && !moved);
+	CHECK(move_item(path, partner, false, true, always, NULL, &moved) == error && !moved);
+	CHECK(copy_item(partner, path, false, true, always, NULL) == error);
+	CHECK(file_is("twin.txt", "old") && file_is("twin.txt~", "old"));
+
+	/* The same after a move to another folder was cut short. */
+	make_dir("twin");
+	CHECK(link(path, moved_to) == 0);
+	CHECK(move_item(path, moved_to, false, true, always, NULL, &moved) == error && !moved);
+	CHECK(copy_item(path, moved_to, false, true, always, NULL) == error);
+	CHECK(file_is("twin.txt", "old") && file_is("twin/twin.txt", "old"));
+	CHECK(remove(moved_to) == 0 && remove(partner) == 0);
+
+	/* A name with a number is found too, from either side. */
+	write_file("twin.txt~", "rescued");
+	CHECK(link(path, numbered) == 0);
+	CHECK(file_save(path, &b, false) == error && item_delete(numbered, false) == error);
+	CHECK(item_delete(path, false) == error && file_is("twin.txt~2", "old"));
+	CHECK(remove(numbered) == 0);
+
+	/* An unrelated file with ~ changes nothing, and is never reused. */
+	CHECK(file_save(path, &b, false) == NULL && file_is("twin.txt", "new") && file_is("twin.txt~", "rescued"));
+	write_file("other.txt", "other");
+	CHECK(copy_item(path, other, false, true, always, NULL) == NULL && file_is("other.txt", "new"));
+	CHECK(move_item(other, moved_to, false, false, always, NULL, &moved) == NULL && moved);
+	CHECK(item_delete(partner, false) == NULL && item_delete(path, false) == NULL);
+	CHECK(item_delete(moved_to, false) == NULL && !exists("twin/twin.txt") && !exists("twin.txt"));
+	snprintf(path, sizeof path, "%stwin", card);
+	CHECK(rmdir(path) == 0);
+	buf_free(&b);
+}
+
 /* Each drive is reconnected once before checking, not once per path on it. */
 static void test_refresh_once(void) {
 	char from[160], to[160], elsewhere[160];
@@ -2032,6 +2083,7 @@ int main(int argc, char **argv) {
 	test_size_limit();
 	test_longest_names();
 	test_refresh_once();
+	test_twins();
 	test_held_buttons_do_not_leak();
 	test_deflicker();
 	test_screens(argc > 1 ? argv[1] : NULL);
